@@ -1,3 +1,14 @@
+# Pool-Aim-Trainer
+
+## AlphaPoolAssist 1.1.0 (nova versão)
+Projeto Android ARM64 em Kotlin e C++/OpenCV: [código-fonte e instruções](AlphaPoolAssist/README.md).
+
+**APK:** [AlphaPoolAssist Android — GitHub Actions](https://github.com/nasuna-nakusa/Pool-Aim-Trainer/actions/workflows/alpha-android.yml). Abra a última execução bem-sucedida, baixe o artefato `AlphaPoolAssist-1.1.0-arm64-debug`, extraia o ZIP e instale `app-debug.apk`.
+
+Versão experimental, sem chave; reconhecimento e física ainda exigem calibração. Android 8+ ARM64. A versão Kotlin anterior permanece na raiz para preservar o histórico e o código.
+
+---
+
 # Pool Aim Pro
 
 Simulador independente de bilhar para Android 8.0+ (API 26). Kotlin e Jetpack Compose, sem acesso à internet ou a outros aplicativos.

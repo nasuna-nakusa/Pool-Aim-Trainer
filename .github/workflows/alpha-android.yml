@@ -1,0 +1,67 @@
+name: AlphaPoolAssist Android
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'AlphaPoolAssist/**'
+      - '.github/workflows/alpha-android.yml'
+  pull_request:
+    paths:
+      - 'AlphaPoolAssist/**'
+      - '.github/workflows/alpha-android.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: AlphaPoolAssist
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          accept-android-sdk-licenses: true
+          packages: 'platform-tools'
+      - name: Install SDK and NDK
+        run: sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264" "cmake;3.22.1"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Fetch official OpenCV Android SDK
+        run: |
+          curl --fail --location --retry 3 --output opencv.zip https://github.com/opencv/opencv/releases/download/4.10.0/opencv-4.10.0-android-sdk.zip
+          printf '%s  %s\n' '464d55abe64b53af3aeb73197cf4620535abd909916d06e6a8b7c32712013966' opencv.zip | sha256sum -c -
+          unzip -q opencv.zip -d .opencv-tmp
+          mv .opencv-tmp/OpenCV-android-sdk app/src/main/cpp/opencv
+          test -f app/src/main/cpp/opencv/sdk/native/jni/OpenCVConfig.cmake
+      - name: Test native physics
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -Iapp/src/main/cpp tests/physics_test.cpp app/src/main/cpp/physics.cpp -o /tmp/alpha-physics-test
+          /tmp/alpha-physics-test
+      - name: Test JNI JSON
+        run: |
+          g++ -std=c++17 -Iapp/src/main/cpp -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" tests/json_test.cpp app/src/main/cpp/jni_bridge.cpp app/src/main/cpp/physics.cpp app/src/main/cpp/render_imgui.cpp -o /tmp/alpha-json-test
+          /tmp/alpha-json-test | python3 -m json.tool > /dev/null
+      - name: Build APK
+        run: gradle --no-daemon assembleDebug --stacktrace
+      - name: Verify packaged native libraries
+        run: |
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('app/build/outputs/apk/debug/app-debug.apk') as apk:
+              names = set(apk.namelist())
+              for lib in ('libpoolassist.so', 'libopencv_java4.so', 'libc++_shared.so'):
+                  assert 'lib/arm64-v8a/' + lib in names, lib + ' missing'
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AlphaPoolAssist-1.1.0-arm64-debug
+          path: AlphaPoolAssist/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

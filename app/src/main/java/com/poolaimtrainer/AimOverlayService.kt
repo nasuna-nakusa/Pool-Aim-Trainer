@@ -69,13 +69,24 @@ class AimOverlayService: Service() {
         @Suppress("DEPRECATION") val rotation=d.rotation
         return "${m.widthPixels}x${m.heightPixels}/$rotation"
     }
+    private fun secureFlagsApplied():Boolean {
+        if(!::params.isInitialized||!::panel.isInitialized)return false
+        val panelParams=panel.layoutParams as? WindowManager.LayoutParams ?: return false
+        return (params.flags and WindowManager.LayoutParams.FLAG_SECURE)!=0 &&
+            (panelParams.flags and WindowManager.LayoutParams.FLAG_SECURE)!=0
+    }
+    private fun overlayState():String {
+        if(!::board.isInitialized||!::panel.isInitialized)return "overlay_indisponivel"
+        return "overlay.flags_secure_aplicado=${secureFlagsApplied()} | painel_visivel=${panel.visibility==View.VISIBLE} | desenho_visivel=${board.visibility==View.VISIBLE} | painel_alpha=${panel.alpha} | desenho_alpha=${board.alpha}"
+    }
     private fun diagnostic():String=buildString{
-        appendLine("Pool Aim Pro 1.4.4 — Diagnóstico")
+        appendLine("Pool Aim Pro 1.4.5 — Diagnóstico")
         appendLine("Pacote: "+packageName)
         appendLine("Android: "+Build.VERSION.RELEASE+" / API "+Build.VERSION.SDK_INT)
         appendLine("Dispositivo: "+Build.MODEL)
         appendLine("Captura ativa: "+(capture!=null))
         appendLine("Sobreposição autorizada: "+Settings.canDrawOverlays(this@AimOverlayService))
+        appendLine(overlayState())
         appendLine("Análises: "+scanCount)
         appendLine("Callbacks recebidos: $completedScans | Mesas válidas: $validScans")
         appendLine("ImageReader: "+(capture?.readerStats()?:"indisponível"))
@@ -136,10 +147,11 @@ class AimOverlayService: Service() {
         if(existing){status.text=if(capture!=null)"Visão pronta. Toque em Detectar." else "Captura indisponível.";return START_NOT_STICKY}
         wm=getSystemService(WINDOW_SERVICE) as WindowManager
         board=Guide()
-        params=WindowManager.LayoutParams(-1,-1,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,PixelFormat.TRANSLUCENT).apply{alpha=0.65f;gravity=Gravity.TOP or Gravity.START}
+        params=WindowManager.LayoutParams(-1,-1,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_SECURE,PixelFormat.TRANSLUCENT).apply{alpha=0.65f;gravity=Gravity.TOP or Gravity.START}
         try {
             wm.addView(board,params)
             createPanel()
+            detectTrace.add("overlay.flags_secure_aplicado="+secureFlagsApplied()+" | "+overlayState())
         } catch(e:Exception){stopSelf()}
         return START_NOT_STICKY
     }
@@ -151,7 +163,7 @@ class AimOverlayService: Service() {
     private fun createPanel(){
         panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(9),dp(8),dp(9),dp(8));background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(14).toFloat();setColor(0xF0182521.toInt())}}
         status=TextView(this).apply{setTextColor(Color.WHITE);textSize=11f;text=if(capture!=null)"Abra a mesa e toque Detectar." else "Abra a mesa; marque os 2 cantos."}
-        val title=TextView(this).apply{text="POOL AIM PRO  •  1.4.4";textSize=14f;setTextColor(0xFF86EFAC.toInt());setPadding(dp(4),dp(2),dp(4),dp(6))}
+        val title=TextView(this).apply{text="POOL AIM PRO  •  1.4.5";textSize=14f;setTextColor(0xFF86EFAC.toInt());setPadding(dp(4),dp(2),dp(4),dp(6))}
         val expanded=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         val bubble=TextView(this).apply{text="P";gravity=Gravity.CENTER;textSize=24f;setTextColor(Color.WHITE);background=android.graphics.drawable.GradientDrawable().apply{shape=android.graphics.drawable.GradientDrawable.OVAL;setColor(0xFF235B47.toInt())};visibility=View.GONE;contentDescription="Expandir painel com dois toques"}
         fun minimize(value:Boolean){expanded.visibility=if(value)View.GONE else View.VISIBLE;bubble.visibility=if(value)View.VISIBLE else View.GONE;panel.setPadding(if(value)0 else dp(9),if(value)0 else dp(8),if(value)0 else dp(9),if(value)0 else dp(8));panel.background=if(value)null else android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(14).toFloat();setColor(0xF0182521.toInt())}}
@@ -194,7 +206,7 @@ class AimOverlayService: Service() {
         expanded.addView(extra)
         panel.addView(expanded);panel.addView(bubble,LinearLayout.LayoutParams(dp(56),dp(56)))
         val prefs=getSharedPreferences("hub",MODE_PRIVATE)
-        val p=WindowManager.LayoutParams(-2,-2,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,PixelFormat.TRANSLUCENT).apply{gravity=Gravity.TOP or Gravity.START;x=prefs.getInt("x",dp(8));y=prefs.getInt("y",dp(8))}
+        val p=WindowManager.LayoutParams(-2,-2,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_SECURE,PixelFormat.TRANSLUCENT).apply{gravity=Gravity.TOP or Gravity.START;x=prefs.getInt("x",dp(8));y=prefs.getInt("y",dp(8))}
         wm.addView(panel,p)
         fun constrain(){val m=android.util.DisplayMetrics();@Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(m);p.x=p.x.coerceIn(0,(m.widthPixels-panel.width).coerceAtLeast(0));p.y=p.y.coerceIn(0,(m.heightPixels-panel.height).coerceAtLeast(0));if(!stopped)wm.updateViewLayout(panel,p)}
         panel.addOnLayoutChangeListener{_,l,t,r,b,ol,ot,orr,ob->if(r-l!=orr-ol||b-t!=ob-ot)panel.post{if(!stopped)constrain()}}
@@ -230,7 +242,7 @@ class AimOverlayService: Service() {
     private fun setEditing(value:Boolean){
         detectTrace.add("setEditing($value) | "+traceState())
         editing=value
-        params.flags=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or (if(value) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+        params.flags=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_SECURE or (if(value) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
         wm.updateViewLayout(board,params)
         modeButton.text=if(value)"Jogar" else "Editar"
         if(!value)status.text="Modo jogo: controles manuais."
@@ -280,12 +292,11 @@ class AimOverlayService: Service() {
         detectTrace.add("scan: limpa rotas e previsão (comportamento existente)")
         generation++;aimedRoute=null;aimDetected=false;routes=emptyList();prediction=null;angleSource="não confirmado"
         setEditing(false)
-        board.visibility=View.INVISIBLE
-        panel.visibility=View.INVISIBLE
-        detectTrace.add("scan: overlay e painel ocultados")
-        session.scan(onCopied={handler.post{if(!stopped){detectTrace.add("scan.onCopied: restaurando visibilidade");board.visibility=View.VISIBLE;panel.visibility=View.VISIBLE}}}){result,w,h->handler.post{
+        detectTrace.add("scan.overlay_estado antes | "+overlayState())
+        session.scan{result,w,h->handler.post{
             if(stopped)return@post
-            scanning=false;board.visibility=View.VISIBLE;panel.visibility=View.VISIBLE
+            scanning=false
+            detectTrace.add("scan.overlay_estado depois | "+overlayState())
             completedScans++
             detectTrace.add("scan.callback UI frame=${w}x${h} mesa=${result!=null} | "+traceState())
             if(result==null || w<=0 || h<=0){

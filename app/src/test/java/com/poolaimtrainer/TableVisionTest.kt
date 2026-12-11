@@ -40,4 +40,10 @@ class TableVisionTest {
     @Test fun gradientVotingRejectsUniformImage(){
         assertTrue(CircleCandidates.find(200,100,IntArray(200*100){0xff087b48.toInt()},4,4,196,96,8.0).isEmpty())
     }
+    @Test fun reportsWhyBlankFrameHasNoTable(){
+        val stages=mutableListOf<String>()
+        assertNull(TableVision.detect(800,450,IntArray(800*450){0xff000000.toInt()}){stages.add(it)})
+        assertTrue(stages.last().startsWith("mesa_sem_candidato"))
+        assertTrue(stages.last().contains("rejeitados_dimensao="))
+    }
 }

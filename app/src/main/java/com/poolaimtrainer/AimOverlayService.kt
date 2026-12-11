@@ -55,7 +55,7 @@ class AimOverlayService: Service() {
         return "${m.widthPixels}x${m.heightPixels}/$rotation"
     }
     private fun diagnostic():String=buildString{
-        appendLine("Pool Aim Pro 1.3.3 — Diagnóstico")
+        appendLine("Pool Aim Pro 1.3.4 — Diagnóstico")
         appendLine("Pacote: "+packageName)
         appendLine("Android: "+Build.VERSION.RELEASE+" / API "+Build.VERSION.SDK_INT)
         appendLine("Dispositivo: "+Build.MODEL)
@@ -63,6 +63,7 @@ class AimOverlayService: Service() {
         appendLine("Sobreposição autorizada: "+Settings.canDrawOverlays(this@AimOverlayService))
         appendLine("Análises: "+scanCount)
         appendLine("Última análise: "+lastScanSummary)
+        appendLine("Pipeline: "+(capture?.lastDiagnostic?:"captura indisponível"))
         appendLine("Estado: "+status.text)
         appendLine("Mesa: "+(table!=null))
         appendLine("Última reinicialização: "+resetReason)
@@ -113,7 +114,7 @@ class AimOverlayService: Service() {
     private fun createPanel(){
         panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(9),dp(8),dp(9),dp(8));background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(14).toFloat();setColor(0xF0182521.toInt())}}
         status=TextView(this).apply{setTextColor(Color.WHITE);textSize=11f;text=if(capture!=null)"Abra a mesa e toque Detectar." else "Abra a mesa; marque os 2 cantos."}
-        val title=TextView(this).apply{text="POOL AIM PRO  •  1.3.3";textSize=14f;setTextColor(0xFF86EFAC.toInt());setPadding(dp(4),dp(2),dp(4),dp(6))}
+        val title=TextView(this).apply{text="POOL AIM PRO  •  1.3.4";textSize=14f;setTextColor(0xFF86EFAC.toInt());setPadding(dp(4),dp(2),dp(4),dp(6))}
         panel.addView(title);panel.addView(status)
         val row=LinearLayout(this)
         val extra=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;visibility=View.GONE}
@@ -213,7 +214,7 @@ class AimOverlayService: Service() {
             if(stopped)return@post
             scanning=false;board.visibility=View.VISIBLE;panel.visibility=View.VISIBLE
             if(result==null || w<=0 || h<=0){
-                lastScanSummary="Mesa ausente; frame ${w}x${h}";lastVision=null;prediction=null;board.invalidate();status.text="Mesa não reconhecida; tente mesa padrão.";return@post
+                lastScanSummary="Análise sem resultado; frame ${w}x${h}";lastVision=null;prediction=null;board.invalidate();status.text=if(session.lastDiagnostic.contains("excecao="))"Erro interno; copie o diagnóstico." else "Sem resultado; copie o diagnóstico.";return@post
             }
             val metrics=android.util.DisplayMetrics()
             @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(metrics)

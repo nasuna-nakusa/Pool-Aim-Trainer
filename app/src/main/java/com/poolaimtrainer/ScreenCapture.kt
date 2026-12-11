@@ -28,6 +28,8 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val onSto
     private var height=0
     private var request:((ScreenTable?,Int,Int)->Unit)?=null
     private var readyAt=0L
+    @Volatile var lastDiagnostic="Nenhuma captura solicitada"
+        private set
     private val cb=object:MediaProjection.Callback(){
         override fun onStop(){closeInternal(false);onStopped()}
         override fun onCapturedContentResize(w:Int,h:Int){if(w>0 && h>0 && (w!=width || h!=height) && !closed)resize(w,h)}
@@ -50,16 +52,33 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val onSto
                 val callback=request
                 if(callback!=null && android.os.SystemClock.elapsedRealtime()>=readyAt){
                     request=null
+                    var stage="leitura_rgba"
+                    var sw=0;var sh=0
+                    var details=""
+                    val started=android.os.SystemClock.elapsedRealtime()
+                    try {
                     val frameWidth=img.width;val frameHeight=img.height
                     val plane=img.planes[0];val buffer=plane.buffer;val stride=plane.rowStride;val pixelStride=plane.pixelStride
                     val scale=min(1.0,960.0/max(frameWidth,frameHeight))
-                    val sw=(frameWidth*scale).roundToInt();val sh=(frameHeight*scale).roundToInt()
+                    sw=(frameWidth*scale).roundToInt();sh=(frameHeight*scale).roundToInt()
+                    details="original=${frameWidth}x${frameHeight} | stride=$stride | pixel_stride=$pixelStride | buffer=${buffer.limit()}"
                     val pixels=IntArray(sw*sh)
                     for(y in 0 until sh)for(x in 0 until sw){
                         val i=(y/scale).toInt()*stride+(x/scale).toInt()*pixelStride
                         pixels[y*sw+x]=0xff000000.toInt() or ((buffer.get(i).toInt() and 255) shl 16) or ((buffer.get(i+1).toInt() and 255) shl 8) or (buffer.get(i+2).toInt() and 255)
                     }
-                    callback(runCatching{TableVision.detect(sw,sh,pixels)}.getOrNull(),sw,sh)
+
+                    var dark=0;var total=0;var sum=0L
+                    for(i in pixels.indices step 31){val c=pixels[i];val hi=max((c ushr 16) and 255,max((c ushr 8) and 255,c and 255));if(hi<16)dark++;sum+=hi;total++}
+                    details+=" | escuros=${dark*100/max(1,total)}% | brilho_medio=${sum/max(1,total)}"
+                    stage="detector"
+                    val result=TableVision.detect(sw,sh,pixels){step->stage=step}
+                    lastDiagnostic="$details | etapa=$stage | resultado=${if(result==null) "sem_mesa" else "ok"} | tempo=${android.os.SystemClock.elapsedRealtime()-started}ms"
+                    callback(result,sw,sh)
+                    }catch(e:Exception){
+                        lastDiagnostic="$details | etapa=$stage | excecao=${e.javaClass.simpleName}: ${e.message.orEmpty()} | local=${e.stackTrace.firstOrNull()}"
+                        callback(null,sw,sh)
+                    }
                 }
             }finally{img.close()}
         },worker)
@@ -72,9 +91,9 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val onSto
     }
     fun scan(callback:(ScreenTable?,Int,Int)->Unit){
         worker.post{
-            if(closed){callback(null,0,0);return@post}
-            request=callback;readyAt=android.os.SystemClock.elapsedRealtime()+320
-            worker.postDelayed({if(request===callback){request=null;callback(null,0,0)}},2500)
+            if(closed){lastDiagnostic="Captura encerrada";callback(null,0,0);return@post}
+            lastDiagnostic="Aguardando frame";request=callback;readyAt=android.os.SystemClock.elapsedRealtime()+320
+            worker.postDelayed({if(request===callback){request=null;lastDiagnostic="Timeout: nenhum frame disponível após solicitação";callback(null,0,0)}},2500)
         }
     }
     fun close(){worker.post{closeInternal(true)}}

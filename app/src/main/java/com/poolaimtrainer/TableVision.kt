@@ -50,13 +50,18 @@ object TableVision {
         }
         return opened
     }
-    fun detect(w:Int,h:Int,pixels:IntArray):ScreenTable? {
+    fun detect(w:Int,h:Int,pixels:IntArray,report:(String)->Unit={}):ScreenTable? {
+        report("validar_frame")
         if(w<160 || h<100 || pixels.size!=w*h)return null
+        report("histograma_feltro")
         val step=max(2,w/240);val gw=w/step;val gh=h/step
         val grid=IntArray(gw*gh){i->hue(pixels[(i/gw*step)*w+i%gw*step])}
         val counts=IntArray(18)
         for(y in gh/5 until gh*4/5)for(x in gw/8 until gw*7/8){val k=grid[y*gw+x];if(k>=0)counts[k]++}
         var best:ScreenTable?=null;var bestScore=0.0;var felt=-1
+        var examined=0;var rejectedDimensions=0;var rejectedRatio=0;var rejectedFill=0
+        var largestArea=0;var largestInfo="nenhum"
+        report("componentes_mesa")
         for(k in counts.indices.sortedByDescending{counts[it]}.take(5)){
             if(counts[k]<gw*gh/40)continue
             val seen=BooleanArray(grid.size);val q=IntArray(grid.size)
@@ -71,20 +76,27 @@ object TableVision {
                     if(x>0)add(i-1);if(x<gw-1)add(i+1);if(y>0)add(i-gw);if(y<gh-1)add(i+gw)
                 }
                 val bw=x1-x0+1;val bh=y1-y0+1;val ratio=bw.toDouble()/bh;val fill=tail.toDouble()/(bw*bh)
-                if(bw<gw*0.44 || bh<gh*0.28 || ratio !in 1.65..2.45 || fill<0.63)continue
+                examined++
+                if(bw*bh>largestArea){largestArea=bw*bh;largestInfo="bin=$k,${bw*step}x${bh*step},preenchimento=${(fill*100).roundToInt()}%"}
+                if(bw<gw*0.44 || bh<gh*0.28){rejectedDimensions++;continue}
+                if(ratio !in 1.65..2.45){rejectedRatio++;continue}
+                if(fill<0.63){rejectedFill++;continue}
                 val score=tail*fill*(1-abs(ratio-2.0)*0.4)
                 if(score>bestScore){bestScore=score;felt=k;best=ScreenTable(x0*step,y0*step,min(w-1,(x1+1)*step),min(h-1,(y1+1)*step),emptyList())}
             }
         }
-        val t=best?:return null
+        val t=best?:run{report("mesa_sem_candidato | examinados=$examined | rejeitados_dimensao=$rejectedDimensions | rejeitados_proporcao=$rejectedRatio | rejeitados_preenchimento=$rejectedFill | maior=$largestInfo | bins="+counts.indices.sortedByDescending{counts[it]}.take(3).joinToString{ "$it:${counts[it]}" });return null}
+        report("mesa_validada")
         val width=t.right-t.left;val height=t.bottom-t.top
         val r=width*0.012; if(r<3)return null
         val left=t.left+1;val top=t.top+1;val right=t.right-1;val bottom=t.bottom-1
         val foreground=BooleanArray(w*h)
         for(y in top until bottom)for(x in left until right)foreground[y*w+x]=!near(hue(pixels[y*w+x]),felt)
         val kernelRadius=(r*.28).roundToInt().coerceIn(1,4)
+        report("abertura_morfologica")
         val opened=openMask(foreground,w,h,left,top,right,bottom,kernelRadius)
         val visited=BooleanArray(w*h);val queue=IntArray(w*h);val out=mutableListOf<ScreenBall>()
+        report("componentes_bolas")
         var components=0;var rejectedSize=0;var rejectedShape=0;var rejectedPocket=0
         val pocketPositions=listOf(t.left to t.top,(t.left+t.right)/2 to t.top,t.right to t.top,t.left to t.bottom,(t.left+t.right)/2 to t.bottom,t.right to t.bottom)
         // Segment non-felt regions; reject elongated cue sticks, guidelines and rail fragments.
@@ -114,6 +126,7 @@ object TableVision {
         val componentAccepted=out.size
         var circleCount=0;var added=0;var ambiguous=0
         if(out.size<16){
+            report("votacao_circular")
             val circles=CircleCandidates.find(w,h,pixels,left,top,right,bottom,r)
             circleCount=circles.size
             for(c in circles){
@@ -130,6 +143,7 @@ object TableVision {
                 if(out.size>=16)break
             }
         }
+        report("concluido")
         return t.copy(balls=out.take(16),diagnostics="felt_bin=$felt | opening_radius=$kernelRadius | components=$components | rejected_size=$rejectedSize | rejected_shape=$rejectedShape | rejected_pocket=$rejectedPocket | component_accepted=$componentAccepted | circle_candidates=$circleCount | circle_added=$added | circle_ambiguous=$ambiguous | accepted=${out.size}")
     }
 }

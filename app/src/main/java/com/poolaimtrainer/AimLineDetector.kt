@@ -21,7 +21,7 @@ object AimLineDetector {
             val c=pixels[(y+t.top)*w+x+t.left]
             gray[y*tw+x]=(77*((c ushr 16)and 255)+150*((c ushr 8)and 255)+29*(c and 255)) ushr 8
         }
-        val mag=IntArray(gray.size);val orientation=ByteArray(gray.size);val theta=ShortArray(gray.size)
+        val mag=IntArray(gray.size);val orientation=ByteArray(gray.size)
         for(y in 1 until th-1)for(x in 1 until tw-1){
             val i=y*tw+x
             val gx=gray[i-tw+1]+2*gray[i+1]+gray[i+tw+1]-gray[i-tw-1]-2*gray[i-1]-gray[i+tw-1]
@@ -30,7 +30,7 @@ object AimLineDetector {
             if(max(gray[i],max(max(gray[i-1],gray[i+1]),max(gray[i-tw],gray[i+tw])))<140)continue
             mag[i]=m
             val a=((Math.toDegrees(atan2(gy.toDouble(),gx.toDouble()))+180.0)%180.0).roundToInt()%180
-            theta[i]=a.toShort();orientation[i]=(((a+22)/45)%4).toByte()
+            orientation[i]=(((a+22)/45)%4).toByte()
         }
         val edge=ByteArray(gray.size);val q=IntArray(gray.size);var tail=0
         val offsets=intArrayOf(1,tw+1,tw,tw-1)
@@ -54,9 +54,10 @@ object AimLineDetector {
         val stride=83;val acc=IntArray(180*stride);val rhoOffset=41
         for(k in 0 until tail){
             val i=q[k];val x=i%tw-cx;val y=i/tw-cy
-            val base=(theta[i].toInt()+90)%180
-            for(delta in -5..5){
-                val a=(base+delta+180)%180;if(a !in 5..175)continue
+            // SUPOSIÇÃO: rasterized shallow diagonals have staircase gradients, so
+            // gradient orientation is not a reliable hard constraint on line angle.
+            // Vote across the requested angle range, keeping only lines near the cue.
+            for(a in 5..175){
                 val rho=(-x*sines[a]+y*cosines[a]).roundToInt()
                 if(abs(rho)<=40)acc[a*stride+rho+rhoOffset]++
             }

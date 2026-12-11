@@ -66,6 +66,7 @@ class AimOverlayService: Service() {
     private fun updateDrawingGate(valid:Boolean){
         if(valid){drawingFailures=0;drawingReady=true}else{drawingFailures++;if(drawingFailures>3)drawingReady=false}
         detectTrace.add("overlay.guard desenho_ativo=$drawingReady falhas=$drawingFailures")
+        detectTrace.add("overlay.desenho_aplicado ativo=$drawingReady | acao=${when{board.visibility==View.GONE->"view_GONE";board.visibility==View.INVISIBLE->"view_INVISIBLE";!editing&&!drawingReady->"view_TRANSPARENT";else->"view_VISIBLE"}} | motivo=${if(valid)"deteccao_valida" else "falhas_$drawingFailures"} | visibilidade=${board.visibility} view_alpha=${board.alpha} janela_alpha=${params.alpha} anexada=${board.isAttachedToWindow} canvas_vazio_por_guard=${!editing&&!drawingReady}")
     }
     private var lastSkip=""
     private fun traceState()="modo=$mode mesa=${table!=null} calibracao=${tableDisplayKey?:capture?.calibrationState()?:"ausente"} bolas=${balls.size} analises=$scanCount continuous=$continuous scanning=$scanning busy=$busy captura=${capture!=null}"

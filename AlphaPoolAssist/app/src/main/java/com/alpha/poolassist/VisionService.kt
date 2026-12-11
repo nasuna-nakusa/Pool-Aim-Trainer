@@ -25,6 +25,8 @@ class VisionService:Service(){
     private var w=0;private var h=0;private var density=0
     private var lastFrame=0L
     private var lastStatus=0L
+    private var lastDebug=0L
+    private var savedCalibration=""
     private var scratch:ByteBuffer?=null
     @Volatile private var closing=false
     private val callback=object:MediaProjection.Callback(){
@@ -50,7 +52,7 @@ class VisionService:Service(){
             val wm=getSystemService(WINDOW_SERVICE) as WindowManager
             val metrics=DisplayMetrics();@Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(metrics)
             density=resources.displayMetrics.densityDpi;w=metrics.widthPixels;h=metrics.heightPixels
-            NativeBridge.nativeInit()
+            NativeBridge.nativeInit();CalibrationStore.load(this)
             val mp=getSystemService(MediaProjectionManager::class.java).getMediaProjection(code,data)?:error("MediaProjection indisponível")
             projection=mp;mp.registerCallback(callback,worker)
             reader=newReader(w,h)
@@ -71,7 +73,12 @@ class VisionService:Service(){
                     dst.clear();for(y in 0 until ih)for(x in 0 until iw){val i=y*stride+x*plane.pixelStride;for(c in 0..3)dst.put(source.get(i+c))};dst.flip();stride=iw*4;dst
                 }
                 NativeBridge.nativeSetGroup(PoolState.options.value.group)
+                val debug=PoolState.options.value.debug&&now-lastDebug>=2000
+                if(debug){lastDebug=now;NativeBridge.nativeRequestDebug()}
                 val scene=JSONObject(NativeBridge.nativeProcessFrame(frame,iw,ih,stride))
+                if(debug)CalibrationStore.saveDebug(this)
+                val calibration=NativeBridge.nativeGetCalibration()
+                if(calibration!=savedCalibration){savedCalibration=calibration;CalibrationStore.save(this)}
                 val plan=JSONArray(NativeBridge.nativePlanShot())
                 if(!closing){
                     PoolState.publish(Snapshot(scene,plan))
@@ -82,7 +89,7 @@ class VisionService:Service(){
                         var cue=0
                         for(i in 0 until count)if(balls?.optJSONObject(i)?.optString("type")=="CUE")cue++
                         PoolState.status(when {
-                            !scene.optBoolean("valid")->"Mesa não detectada"
+                            !scene.optBoolean("valid")->scene.optString("reason","mesa_nao_encontrada")
                             cue!=1->"Mesa OK | bolas: $count | branca: $cue"
                             plan.length()==0->"Mesa OK | bolas: $count | sem plano"
                             else->"Mesa OK | bolas: $count | planos: ${plan.length()}"

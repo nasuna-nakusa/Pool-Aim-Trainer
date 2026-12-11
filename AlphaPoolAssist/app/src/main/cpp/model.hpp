@@ -28,7 +28,7 @@ struct TableCalibration {
 };
 struct Pocket { Point2f center; double radius=20; };
 struct ShotPlan {int target_ball_id=-1; int pocket_id=-1; Point2f ghost_pos,cue_pos,target_pos,pocket_pos; double shot_angle_deg=0,cut_angle_deg=0,difficulty=0; bool bank=false; std::vector<Point2f> cue_path,target_path,approach_path;};
-struct FrameResult {std::vector<Ball> balls;TableCalibration table;std::vector<Pocket> pockets;bool valid=false;int w=0,h=0;};
+struct FrameResult {std::vector<Ball> balls;TableCalibration table;std::vector<Pocket> pockets;bool valid=false;int w=0,h=0;std::string reason="frame_invalido";std::vector<Point2f> rejected;};
 struct TraceResult {std::vector<Point2f> cue_path,target_path;int hit_ball_id=-1;Point2f contact_point;bool pocketed=false;};
 FrameResult processFrame(const uint8_t*,int,int,int);
 void resetTracking();

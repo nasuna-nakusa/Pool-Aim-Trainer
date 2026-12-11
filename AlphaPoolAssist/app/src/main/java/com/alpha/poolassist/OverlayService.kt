@@ -43,7 +43,17 @@ class OverlayService:Service(){
         p.addView(info)
         scope.launch{PoolState.status.collect{info.text=it}}
         val menu=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;visibility=View.GONE}
-        p.addView(Button(this).apply{text="Menu";setOnClickListener{menu.visibility=if(menu.visibility==View.VISIBLE)View.GONE else View.VISIBLE}});p.addView(menu)
+        val open=Button(this).apply{text="Menu";setOnClickListener{menu.visibility=if(menu.visibility==View.VISIBLE)View.GONE else View.VISIBLE}}
+        p.addView(open);p.addView(menu)
+        val dp=(48*resources.displayMetrics.density).roundToInt()
+        val bubble=TextView(this).apply{text="A";gravity=Gravity.CENTER;textSize=18f;setTextColor(Color.WHITE);background=android.graphics.drawable.GradientDrawable().apply{shape=android.graphics.drawable.GradientDrawable.OVAL;setColor(0xff235b47.toInt())};visibility=View.GONE}
+        p.addView(bubble,LinearLayout.LayoutParams(dp,dp))
+        fun minimize(value:Boolean){header.visibility=if(value)View.GONE else View.VISIBLE;info.visibility=header.visibility;open.visibility=header.visibility;menu.visibility=View.GONE;bubble.visibility=if(value)View.VISIBLE else View.GONE;p.setPadding(if(value)0 else 12,if(value)0 else 8,if(value)0 else 12,if(value)0 else 8)}
+        bubble.setOnClickListener{minimize(false)}
+        menu.addView(Button(this).apply{text="Minimizar";setOnClickListener{minimize(true)}})
+        menu.addView(Button(this).apply{text="Calibrar";setOnClickListener{NativeBridge.nativeRequestCalibration();minimize(true);PoolState.status("Calibração solicitada")}})
+        menu.addView(Button(this).apply{text="Exportar Debug";setOnClickListener{if(!CalibrationStore.share(this@OverlayService))Toast.makeText(this@OverlayService,"Ative Debug e aguarde um frame",Toast.LENGTH_SHORT).show()}})
+        p.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->val xy=IntArray(2);p.getLocationOnScreen(xy);NativeBridge.nativeSetIgnoredRegion(xy[0],xy[1],p.width,p.height)}
         fun toggle(label:String,initial:Boolean,change:(Boolean)->Unit){menu.addView(CheckBox(this).apply{text=label;setTextColor(Color.WHITE);isChecked=initial;setOnCheckedChangeListener{_,checked->change(checked)}})}
         val o=PoolState.options.value
         toggle("Aim Line",o.aim){v->PoolState.config{it.copy(aim=v)}}
@@ -51,18 +61,20 @@ class OverlayService:Service(){
         toggle("Ball Rank",o.rank){v->PoolState.config{it.copy(rank=v)}}
         toggle("Ghost Ball",o.ghost){v->PoolState.config{it.copy(ghost=v)}}
         toggle("Confiança",o.confidence){v->PoolState.config{it.copy(confidence=v)}}
+        toggle("Debug",o.debug){v->PoolState.config{it.copy(debug=v)}}
         menu.addView(SeekBar(this).apply{max=7;progress=(o.lineWidth-1).toInt();setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{override fun onStartTrackingTouch(s:SeekBar){};override fun onStopTrackingTouch(s:SeekBar){};override fun onProgressChanged(s:SeekBar,p:Int,fromUser:Boolean){PoolState.config{it.copy(lineWidth=p+1f)}}})})
         menu.addView(Button(this).apply{text="Alternar cores";setOnClickListener{PoolState.config{if(it.aimColor==Color.WHITE)it.copy(aimColor=Color.CYAN,targetColor=Color.MAGENTA,contactColor=Color.WHITE,bounceColor=Color.YELLOW)else it.copy(aimColor=Color.WHITE,targetColor=Color.GREEN,contactColor=Color.YELLOW,bounceColor=Color.CYAN)}}})
         menu.addView(Button(this).apply{text="Stop";setOnClickListener{stopService(Intent(this@OverlayService,VisionService::class.java));stopSelf()}})
         val params=WindowManager.LayoutParams(-2,-2,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,PixelFormat.TRANSLUCENT).apply{gravity=Gravity.TOP or Gravity.START;x=24;y=80}
         wm.addView(p,params)
-        header.setOnTouchListener(object:View.OnTouchListener{
-            var sx=0f;var sy=0f;var ox=0;var oy=0
+        val drag=object:View.OnTouchListener{
+            var sx=0f;var sy=0f;var ox=0;var oy=0;var moved=false
             override fun onTouch(v:View,e:MotionEvent):Boolean{
-                when(e.actionMasked){MotionEvent.ACTION_DOWN->{sx=e.rawX;sy=e.rawY;ox=params.x;oy=params.y};MotionEvent.ACTION_MOVE->{val m=DisplayMetrics();@Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(m);params.x=(ox+e.rawX-sx).toInt().coerceIn(0,max(0,m.widthPixels-p.width));params.y=(oy+e.rawY-sy).toInt().coerceIn(0,max(0,m.heightPixels-header.height));runCatching{wm.updateViewLayout(p,params)}};MotionEvent.ACTION_UP->v.performClick()}
+                when(e.actionMasked){MotionEvent.ACTION_DOWN->{sx=e.rawX;sy=e.rawY;ox=params.x;oy=params.y;moved=false};MotionEvent.ACTION_MOVE->{if(abs(e.rawX-sx)+abs(e.rawY-sy)>8)moved=true;if(!moved)return true;val m=DisplayMetrics();@Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(m);params.x=(ox+e.rawX-sx).toInt().coerceIn(0,max(0,m.widthPixels-p.width));params.y=(oy+e.rawY-sy).toInt().coerceIn(0,max(0,m.heightPixels-header.height));runCatching{wm.updateViewLayout(p,params)};p.post{val xy=IntArray(2);p.getLocationOnScreen(xy);NativeBridge.nativeSetIgnoredRegion(xy[0],xy[1],p.width,p.height)}};MotionEvent.ACTION_UP->if(!moved)v.performClick()}
                 return true
             }
-        })
+        }
+        header.setOnTouchListener(drag);bubble.setOnTouchListener(drag)
     }
     private inner class OverlayView:View(this@OverlayService){
         var snapshot:Snapshot?=null
@@ -126,6 +138,14 @@ class OverlayService:Service(){
                 val id=b.optInt("id");val label=buildString{append(id);if(options.rank)ranks[id]?.let{append(" #").append(it)};if(options.confidence)append(" ").append((b.optDouble("conf",0.0)*100).roundToInt()).append("%")}
                 paint.style=Paint.Style.FILL;paint.color=col;paint.textSize=13f*resources.displayMetrics.scaledDensity;paint.setShadowLayer(3f,1f,1f,Color.BLACK);canvas.drawText(label,p.x+10,p.y-10,paint);paint.clearShadowLayer()
             }}
+            if(options.debug){
+                val corners=s.optJSONObject("table")?.optJSONArray("corners")
+                if(corners!=null&&corners.length()==4){
+                    val p=Path();for(i in 0..3){val c=corners.optJSONArray(i)?:continue;val x=(c.optDouble(0)*sx-offset[0]).toFloat();val y=(c.optDouble(1)*sy-offset[1]).toFloat();if(i==0)p.moveTo(x,y)else p.lineTo(x,y)};p.close();paint.color=Color.GREEN;paint.style=Paint.Style.STROKE;paint.strokeWidth=3f;canvas.drawPath(p,paint)
+                }
+                entries.forEach{b->val p=transform(b.optDouble("x"),b.optDouble("y"))?:return@forEach;paint.style=Paint.Style.FILL;paint.color=Color.GREEN;canvas.drawCircle(p.x,p.y,4f,paint)}
+                val rejected=s.optJSONArray("rejected");if(rejected!=null)for(i in 0 until rejected.length()){val q=rejected.optJSONArray(i)?:continue;val p=transform(q.optDouble(0),q.optDouble(1))?:continue;paint.style=Paint.Style.FILL;paint.color=Color.RED;canvas.drawCircle(p.x,p.y,4f,paint)}
+            }
             val best=visiblePlans.firstOrNull()?:return
             val ghost=best.optJSONObject("ghost");val target=best.optJSONObject("target")
             val route=best.optJSONArray("approach_path")
@@ -134,5 +154,5 @@ class OverlayService:Service(){
             if(options.ghost&&ghost!=null){val r=entries.singleOrNull{it.optString("type")=="CUE"}?.optDouble("r")?:return;circle(ghost.optDouble("x"),ghost.optDouble("y"),r,options.aimColor)}
         }
     }
-    override fun onDestroy(){handler.removeCallbacks(tick);scope.cancel();overlay?.let{runCatching{wm.removeView(it)}};panel?.let{runCatching{wm.removeView(it)}};overlay=null;panel=null;super.onDestroy()}
+    override fun onDestroy(){NativeBridge.nativeSetIgnoredRegion(0,0,0,0);handler.removeCallbacks(tick);scope.cancel();overlay?.let{runCatching{wm.removeView(it)}};panel?.let{runCatching{wm.removeView(it)}};overlay=null;panel=null;super.onDestroy()}
 }

@@ -52,3 +52,6 @@ No GitHub, abra Actions > AlphaPoolAssist Android e uma execução concluída co
 
 ## 1.1.1
 Segmentação independente para mesas verdes e azuis, com diagnóstico visível de captura, mesa, bolas e planos. O painel deve ficar fora da superfície analisada sempre que possível. Bolas encostadas, elementos sobrepostos e efeitos visuais podem impedir o reconhecimento. A detecção não foi validada em dispositivo físico.
+
+## 1.2.0 — módulos 14–20
+Calibração HSV por K-means circular e seleção geométrica; controles runtime persistidos; debug local com cinco PNGs e exportação manual; painel minimizável e região ignorada. A prévia usa o último frame Debug, não uma captura da tela de configuração. O detector não aprende automaticamente todas as cores de bolas: só registra observações visíveis, e parâmetros físicos fixos continuam separados. Caminho A: captura autorizada e sobreposição externa. Caminho B: não implementado. Não há injeção nem leitura de memória do jogo.

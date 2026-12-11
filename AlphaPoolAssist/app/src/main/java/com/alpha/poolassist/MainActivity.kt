@@ -11,6 +11,11 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.ViewGroup
 import android.widget.*
+import android.graphics.BitmapFactory
+import org.json.JSONObject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AlertDialog
 import androidx.activity.result.contract.ActivityResultContracts
@@ -44,12 +49,38 @@ class MainActivity:AppCompatActivity(){
             else startPermissionFlow()
         }
         button("Stop"){stopSession()}
+        button("Calibrar visão"){showVisionConfig()}
         button("Config"){
             val labels=arrayOf("Grupo aberto","Lisas","Listradas","Bola 8")
             AlertDialog.Builder(this).setTitle("Grupo de treino").setSingleChoiceItems(labels,PoolState.options.value.group){d,n->PoolState.config{it.copy(group=n)};d.dismiss()}.setNegativeButton("Cancelar",null).show()
         }
         setContentView(layout)
         lifecycleScope.launch{PoolState.status.collect{status.text=it}}
+    }
+    private fun showVisionConfig(){
+        val scroll=ScrollView(this);val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,16,24,16)};scroll.addView(content)
+        val preview=ImageView(this).apply{adjustViewBounds=true;contentDescription="Máscara do feltro"};content.addView(preview,ViewGroup.LayoutParams(-1,220))
+        val status=TextView(this).apply{text="A prévia utiliza a última captura Debug salva em memória."};content.addView(status)
+        var job:Job?=null
+        fun refresh(){
+            job?.cancel();job=lifecycleScope.launch{
+                val bitmap=withContext(Dispatchers.Default){NativeBridge.nativeGetMaskPreview()?.let{BitmapFactory.decodeByteArray(it,0,it.size)}}
+                preview.setImageBitmap(bitmap);status.text=if(bitmap==null)"Sem frame de referência. Ative Debug no painel antes de abrir esta tela." else "Máscara da última captura Debug"
+            }
+        }
+        val current=JSONObject(NativeBridge.nativeGetCalibration())
+        val controls=listOf(Triple("h_min",0,179),Triple("h_max",0,179),Triple("s_min",0,255),Triple("s_max",0,255),Triple("v_min",0,255),Triple("v_max",0,255),Triple("hough_p2",10,50),Triple("r_min",5,30),Triple("r_max",5,30))
+        controls.forEach{(key,lo,hi)->
+            val label=TextView(this);val bar=SeekBar(this).apply{max=hi-lo;progress=current.optInt(key,lo).coerceIn(lo,hi)-lo}
+            label.text="$key: ${bar.progress+lo}";content.addView(label);content.addView(bar)
+            bar.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+                override fun onStartTrackingTouch(b:SeekBar){}
+                override fun onProgressChanged(b:SeekBar,p:Int,fromUser:Boolean){if(!fromUser)return;NativeBridge.nativeSetVisionParam(key,(p+lo).toFloat());val actual=JSONObject(NativeBridge.nativeGetCalibration()).optInt(key,p+lo);label.text="$key: $actual";refresh()}
+                override fun onStopTrackingTouch(b:SeekBar){CalibrationStore.save(this@MainActivity)}
+            })
+        }
+        AlertDialog.Builder(this).setTitle("Calibração HSV").setView(scroll).setPositiveButton("Salvar"){_,_->CalibrationStore.save(this)}.setOnDismissListener{job?.cancel();CalibrationStore.save(this)}.show()
+        refresh()
     }
     private fun startPermissionFlow(){
         if(!Settings.canDrawOverlays(this))permission.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:$packageName")))else requestCapture()

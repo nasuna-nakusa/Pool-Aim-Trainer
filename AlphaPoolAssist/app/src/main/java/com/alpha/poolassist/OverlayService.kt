@@ -39,6 +39,9 @@ class OverlayService:Service(){
     private fun createPanel(){
         val p=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(12,8,12,8);setBackgroundColor(0xEE182A25.toInt())};panel=p
         val header=TextView(this).apply{text="ALPHA • arraste";textSize=15f;setTextColor(Color.WHITE);setPadding(12,16,12,16)};p.addView(header)
+        val info=TextView(this).apply{text="Iniciando captura";textSize=10f;setTextColor(Color.WHITE);maxLines=2;maxWidth=(180*resources.displayMetrics.density).toInt();setPadding(6,2,6,4)}
+        p.addView(info)
+        scope.launch{PoolState.status.collect{info.text=it}}
         val menu=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;visibility=View.GONE}
         p.addView(Button(this).apply{text="Menu";setOnClickListener{menu.visibility=if(menu.visibility==View.VISIBLE)View.GONE else View.VISIBLE}});p.addView(menu)
         fun toggle(label:String,initial:Boolean,change:(Boolean)->Unit){menu.addView(CheckBox(this).apply{text=label;setTextColor(Color.WHITE);isChecked=initial;setOnCheckedChangeListener{_,checked->change(checked)}})}

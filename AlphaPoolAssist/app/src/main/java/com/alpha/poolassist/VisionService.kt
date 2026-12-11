@@ -24,6 +24,7 @@ class VisionService:Service(){
     private var display:VirtualDisplay?=null
     private var w=0;private var h=0;private var density=0
     private var lastFrame=0L
+    private var lastStatus=0L
     private var scratch:ByteBuffer?=null
     @Volatile private var closing=false
     private val callback=object:MediaProjection.Callback(){
@@ -72,8 +73,23 @@ class VisionService:Service(){
                 NativeBridge.nativeSetGroup(PoolState.options.value.group)
                 val scene=JSONObject(NativeBridge.nativeProcessFrame(frame,iw,ih,stride))
                 val plan=JSONArray(NativeBridge.nativePlanShot())
-                if(!closing)PoolState.publish(Snapshot(scene,plan))
-            }catch(e:Exception){Log.w("PoolVision","Frame discarded",e);PoolState.publish(null)}finally{image.close()}
+                if(!closing){
+                    PoolState.publish(Snapshot(scene,plan))
+                    if(now-lastStatus>=500){
+                        lastStatus=now
+                        val balls=scene.optJSONArray("balls")
+                        val count=balls?.length()?:0
+                        var cue=0
+                        for(i in 0 until count)if(balls?.optJSONObject(i)?.optString("type")=="CUE")cue++
+                        PoolState.status(when {
+                            !scene.optBoolean("valid")->"Mesa não detectada"
+                            cue!=1->"Mesa OK | bolas: $count | branca: $cue"
+                            plan.length()==0->"Mesa OK | bolas: $count | sem plano"
+                            else->"Mesa OK | bolas: $count | planos: ${plan.length()}"
+                        })
+                    }
+                }
+            }catch(e:Exception){Log.w("PoolVision","Frame discarded",e);PoolState.publish(null);PoolState.status("Erro no frame: ${e.javaClass.simpleName}")}finally{image.close()}
         },worker)
     }
     private fun resize(width:Int,height:Int){

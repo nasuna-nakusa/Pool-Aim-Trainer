@@ -49,3 +49,6 @@ Reconhecimento heurístico para mesas aproximadamente retangulares 2:1; não há
 
 ## Versão 1.1.0 — Android CI
 No GitHub, abra Actions > AlphaPoolAssist Android e uma execução concluída com sucesso. Baixe o artefato AlphaPoolAssist-1.1.0-arm64-debug, extraia o APK e instale no Android ARM64. O grupo permanece manual; a detecção e a física são estimativas ainda sem calibração real. A compilação não comprova funcionamento em dispositivo.
+
+## 1.1.1
+Segmentação independente para mesas verdes e azuis, com diagnóstico visível de captura, mesa, bolas e planos. O painel deve ficar fora da superfície analisada sempre que possível. Bolas encostadas, elementos sobrepostos e efeitos visuais podem impedir o reconhecimento. A detecção não foi validada em dispositivo físico.

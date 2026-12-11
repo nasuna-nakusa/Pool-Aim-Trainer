@@ -3,6 +3,7 @@
 namespace pa::cfg {
 inline constexpr int input_width=1280, table_width=800, table_height=400;
 inline constexpr std::array<int,3> felt_lo{35,40,30},felt_hi{85,255,255};
+inline constexpr std::array<int,3> blue_lo{86,65,65},blue_hi{110,255,255};
 inline constexpr int blur=5,close_kernel=7,open_kernel=5;
 inline constexpr double min_table_area=.30,min_aspect=1.65,max_aspect=2.40;
 inline constexpr int canny_low=60,canny_high=150,hough_line_votes=60;

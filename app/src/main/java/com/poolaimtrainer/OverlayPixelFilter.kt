@@ -5,7 +5,7 @@ import kotlin.math.*
 object OverlayPixelFilter {
     fun isOverlayColor(c:Int):Boolean{
         val r=(c ushr 16) and 255;val g=(c ushr 8) and 255;val b=c and 255
-        return (r<50&&g>200&&b<50)||(r>200&&g>200&&b<50)||(r>200&&g<80&&b<80)||(r>230&&g>230&&b>230)||(r in 55..95&&g in 205..235&&b in 105..150)
+        return (r<80&&g>180&&b<80)||(r>200&&g>180&&b<80)||(r>200&&g<100&&b<100)||(b>180&&g>180&&r<100)||(r>230&&g>230&&b>230)||(r in 55..95&&g in 205..235&&b in 105..150)
     }
     data class Mask(val w:Int,val h:Int,val covered:BooleanArray){
         init{require(w>0&&h>0&&covered.size==w*h)}
@@ -23,7 +23,7 @@ object OverlayPixelFilter {
             return if(n==0)0.0 else hit.toDouble()/n
         }
     }
-    data class Result(val mask:Mask,val removed:Int)
+    data class Result(val mask:Mask,val removed:Int,val expectedPixels:Int=0,val rawColorPixels:Int=0,val verified:Boolean=false)
     // SUPOSIÇÃO: known stroke geometry plus a one-pixel tolerance is more reliable than global color removal.
     fun fromAlpha(w:Int,h:Int,argb:IntArray):Mask{
         require(argb.size==w*h)
@@ -38,32 +38,46 @@ object OverlayPixelFilter {
         val m=BooleanArray(pixels.size)
         if(expected==null||expected.w!=w||expected.h!=h)return Result(Mask(w,h,m),0)
         val src=pixels.copyOf()
-        // White requires a narrow straight run. Preserve thick white discs even under a stroke.
-        fun white(i:Int):Boolean{val c=src[i];return ((c ushr 16) and 255)>230&&((c ushr 8) and 255)>230&&(c and 255)>230}
-        fun straightWhite(x:Int,y:Int):Boolean{
-            for((dx,dy) in arrayOf(1 to 0,0 to 1,1 to 1,1 to -1,2 to 1,1 to 2,2 to -1,1 to -2)){
-                val nx=-dy.sign;val ny=dx.sign
-                fun on(xx:Int,yy:Int)=xx in 0 until w&&yy in 0 until h&&white(yy*w+xx)
-                if(on(x+2*nx,y+2*ny)||on(x-2*nx,y-2*ny))continue
-                var count=1
-                for(sign in intArrayOf(-1,1))for(d in 1..4){if(!on(x+dx*d*sign,y+dy*d*sign))break;count++}
-                if(count>=4)return true
-            }
-            return false
-        }
-        for(i in src.indices)if(expected.covered[i]&&isOverlayColor(src[i])&&(!white(i)||straightWhite(i%w,i/w)))m[i]=true
-        var count=0
-        for(i in m.indices)if(m[i]){
-            val x=i%w;val y=i/w
-            var replacement:Int?=null
-            search@for(d in 1..4)for((dx,dy) in arrayOf(1 to 0,-1 to 0,0 to 1,0 to -1,1 to 1,-1 to 1,1 to -1,-1 to -1)){
-                val xx=x+dx*d;val yy=y+dy*d
+        val expectedCount=expected.covered.count{it}
+        if(expectedCount==0)return Result(Mask(w,h,m),0,0,0,true)
+        // SUPOSIÇÃO: the alpha mask records our own strokes before capture.
+        // Do not use a global color mask: it would erase actual balls and cyan felt.
+        val rawColorCount=src.indices.count{expected.covered[it]&&isOverlayColor(src[it])}
+        val dirs=arrayOf(1 to 0,-1 to 0,0 to 1,0 to -1,1 to 1,-1 to 1,1 to -1,-1 to -1)
+        fun white(c:Int)=((c ushr 16) and 255)>200&&((c ushr 8) and 255)>200&&(c and 255)>200
+        fun whiteDisk(x:Int,y:Int):Boolean{
+            var n=0;var hit=0
+            for(dy in -3..3)for(dx in -3..3){
+                if(dx*dx+dy*dy>9)continue
+                val xx=x+dx;val yy=y+dy
                 if(xx !in 0 until w||yy !in 0 until h)continue
-                val j=yy*w+xx
-                if(!expected.covered[j]&&!isOverlayColor(src[j])){replacement=src[j];break@search}
+                n++;if(white(src[yy*w+xx]))hit++
             }
-            if(replacement!=null){pixels[i]=replacement;count++}
+            return n>0&&hit*100>=n*80
         }
-        return Result(Mask(w,h,m),count)
+        // Inpaint known stroke geometry using surrounding unmasked pixels.
+        // Mask includes 3x3 dilation performed by fromAlpha. This also covers blended colors.
+        var count=0
+        for(i in src.indices){
+            if(!expected.covered[i])continue
+            val x=i%w;val y=i/w
+            if(white(src[i])&&whiteDisk(x,y))continue
+            var rr=0.0;var gg=0.0;var bb=0.0;var weights=0.0
+            for((dx,dy) in dirs){
+                for(d in 1..6){
+                    val xx=x+dx*d;val yy=y+dy*d
+                    if(xx !in 0 until w||yy !in 0 until h)break
+                    val j=yy*w+xx
+                    if(expected.covered[j])continue
+                    val c=src[j];val wt=1.0/d
+                    rr+=((c ushr 16) and 255)*wt;gg+=((c ushr 8) and 255)*wt;bb+=(c and 255)*wt;weights+=wt
+                    break
+                }
+            }
+            if(weights==0.0)continue
+            val replacement=0xff000000.toInt() or ((rr/weights).roundToInt() shl 16) or ((gg/weights).roundToInt() shl 8) or (bb/weights).roundToInt()
+            if(replacement!=src[i]){pixels[i]=replacement;m[i]=true;count++}
+        }
+        return Result(Mask(w,h,m),count,expectedCount,rawColorCount,true)
     }
 }

@@ -102,8 +102,9 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val trace
                     val visionStart=android.os.SystemClock.elapsedRealtime()
                     stage="filtro_overlay"
                     val filtered=OverlayPixelFilter.remove(sw,sh,pixels,requestedMask)
-                    details+=" | vision.overlay_pixels_descartados=${filtered.removed}"
-                    trace.add("vision.overlay_pixels_descartados=${filtered.removed} req=$requests")
+                    val filterInfo="vision.overlay_verificado=${filtered.verified} | pixels_desenho_bruto=${filtered.expectedPixels} | pixels_cor_pura=${filtered.rawColorPixels} | pixels_descartados=${filtered.removed} | vision.overlay_pixels_descartados=${filtered.removed}"
+                    details+=" | "+filterInfo
+                    trace.add("$filterInfo req=$requests")
                     stage="detector"
                     val raw=if(total>0&&dark*100>=98*total){
                         stage="frame_sem_conteudo_util"

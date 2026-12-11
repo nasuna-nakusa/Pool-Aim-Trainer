@@ -314,7 +314,8 @@ class AimOverlayService: Service() {
         scanCount++
         detectTrace.add("scan.inicio | "+traceState())
         detectTrace.add("detect.precondicao: modo=$mode calibracao=${session.calibrationState()} early_return=false (modo e calibração não bloqueiam TableVision)")
-        val mask=runCatching{drawingMask()}.getOrNull()
+        val mask=runCatching{drawingMask()}.onFailure{detectTrace.add("overlay.mask_error "+it.javaClass.simpleName+": "+it.message)}.getOrNull()
+        detectTrace.add("overlay.mask desenho_ativo=$drawingReady pixels_mascara=${mask?.covered?.count{it}?:0}")
         detectTrace.add("scan: limpa rotas e previsão (comportamento existente)")
         generation++;aimedRoute=null;aimDetected=false;routes=emptyList();prediction=null;angleSource="não confirmado"
         setEditing(false)

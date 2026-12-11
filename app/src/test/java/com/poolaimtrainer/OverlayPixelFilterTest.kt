@@ -19,4 +19,12 @@ class OverlayPixelFilterTest{
         OverlayPixelFilter.remove(w,h,p,OverlayPixelFilter.fromAlpha(w,h,a))
         assertEquals(0xffffffff.toInt(),p[20*w+20])
     }
+    @Test fun translucentStrokeIsRemovedWithoutPureColor(){
+        val w=80;val h=60;val felt=0xff185e9a.toInt();val p=IntArray(w*h){felt};val alpha=IntArray(w*h)
+        for(x in 8..60){p[12*w+x]=0xffaebfdc.toInt();alpha[12*w+x]=0xffffffff.toInt()}
+        val result=OverlayPixelFilter.remove(w,h,p,OverlayPixelFilter.fromAlpha(w,h,alpha))
+        assertEquals(0,result.rawColorPixels)
+        assertTrue(result.removed>=45)
+        assertEquals(felt,p[12*w+30])
+    }
 }

@@ -41,6 +41,7 @@ jobs:
           unzip -q opencv.zip -d .opencv-tmp
           mv .opencv-tmp/OpenCV-android-sdk app/src/main/cpp/opencv
           test -f app/src/main/cpp/opencv/sdk/native/jni/OpenCVConfig.cmake
+          test -s app/src/main/cpp/opencv/sdk/native/libs/arm64-v8a/libopencv_java4.so
       - name: Test native physics
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -Iapp/src/main/cpp tests/physics_test.cpp app/src/main/cpp/physics.cpp -o /tmp/alpha-physics-test
@@ -57,8 +58,20 @@ jobs:
           import zipfile
           with zipfile.ZipFile('app/build/outputs/apk/debug/app-debug.apk') as apk:
               names = set(apk.namelist())
+              print("Packaged native libraries:", sorted(n for n in names if n.startswith("lib/") and n.endswith(".so")))
               for lib in ('libpoolassist.so', 'libopencv_java4.so', 'libc++_shared.so'):
                   assert 'lib/arm64-v8a/' + lib in names, lib + ' missing'
+              apk.extract('lib/arm64-v8a/libpoolassist.so', '/tmp/alpha-apk-check')
+          PY
+          readelf -d /tmp/alpha-apk-check/lib/arm64-v8a/libpoolassist.so | grep NEEDED
+          python3 - <<'PY'
+          import re, subprocess, zipfile
+          dynamic = subprocess.check_output(['readelf', '-d', '/tmp/alpha-apk-check/lib/arm64-v8a/libpoolassist.so'], text=True)
+          required = re.findall(r'Shared library: \[([^\]]+)\]', dynamic)
+          system = {'libandroid.so','liblog.so','libEGL.so','libGLESv3.so','libGLESv2.so','libm.so','libdl.so','libc.so','libz.so','libjnigraphics.so'}
+          with zipfile.ZipFile('app/build/outputs/apk/debug/app-debug.apk') as apk:
+              for lib in required:
+                  assert lib in system or 'lib/arm64-v8a/' + lib in apk.namelist(), 'Missing runtime dependency: ' + lib
           PY
       - uses: actions/upload-artifact@v4
         with:

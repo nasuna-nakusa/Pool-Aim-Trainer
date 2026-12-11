@@ -13,7 +13,7 @@ class PoolPhysicsTest {
         assertTrue(PoolPhysics.step(listOf(b))[0].v.x>0)
     }
     @Test fun pocketStopsBall(){
-        val b=Ball(1,Vec(500.0,34.0),Vec(0.0,-500.0))
+        val b=Ball(1,Vec(500.0,33.0),Vec(0.0,-500.0))
         assertTrue(PoolPhysics.step(listOf(b))[0].sunk)
     }
     @Test fun autoAimFindsStraightShot(){

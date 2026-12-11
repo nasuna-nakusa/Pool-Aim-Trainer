@@ -32,6 +32,10 @@ class AimOverlayService: Service() {
     private var power=0.65
     private var spin=0.0
     private var prediction:Prediction?=null
+    private var routes=listOf<RoutePlan>()
+    private var routeIndex=0
+    private var physicsMs=0L
+    private var renderMs=0.0
     private val executor=Executors.newSingleThreadExecutor()
     private val handler=Handler(Looper.getMainLooper())
     private var generation=0
@@ -56,7 +60,7 @@ class AimOverlayService: Service() {
         return "${m.widthPixels}x${m.heightPixels}/$rotation"
     }
     private fun diagnostic():String=buildString{
-        appendLine("Pool Aim Pro 1.3.5 — Diagnóstico")
+        appendLine("Pool Aim Pro 1.4.0 — Diagnóstico")
         appendLine("Pacote: "+packageName)
         appendLine("Android: "+Build.VERSION.RELEASE+" / API "+Build.VERSION.SDK_INT)
         appendLine("Dispositivo: "+Build.MODEL)
@@ -72,6 +76,9 @@ class AimOverlayService: Service() {
         appendLine("Bolas armazenadas: "+balls.size)
         appendLine("Branca confirmada: "+balls.any{it.id==0})
         appendLine("Modo: "+mode)
+        appendLine("Grupo: "+(group?.name?:"incerto"))
+        appendLine("Rotas verificadas: "+routes.size)
+        appendLine("tempo_fisica="+physicsMs+"ms | tempo_render="+String.format(java.util.Locale.ROOT,"%.2f",renderMs)+"ms")
         appendLine("Origem do ângulo: "+angleSource)
         appendLine("Ângulo do modelo: "+if(angleSource=="não confirmado")"N/D" else String.format(java.util.Locale.ROOT,"%.2f",angle))
     }.trimEnd()
@@ -117,8 +124,11 @@ class AimOverlayService: Service() {
     private fun createPanel(){
         panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(9),dp(8),dp(9),dp(8));background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(14).toFloat();setColor(0xF0182521.toInt())}}
         status=TextView(this).apply{setTextColor(Color.WHITE);textSize=11f;text=if(capture!=null)"Abra a mesa e toque Detectar." else "Abra a mesa; marque os 2 cantos."}
-        val title=TextView(this).apply{text="POOL AIM PRO  •  1.3.5";textSize=14f;setTextColor(0xFF86EFAC.toInt());setPadding(dp(4),dp(2),dp(4),dp(6))}
-        panel.addView(title);panel.addView(status)
+        val title=TextView(this).apply{text="POOL AIM PRO  •  1.4.0";textSize=14f;setTextColor(0xFF86EFAC.toInt());setPadding(dp(4),dp(2),dp(4),dp(6))}
+        val expanded=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        val bubble=TextView(this).apply{text="P";gravity=Gravity.CENTER;textSize=24f;setTextColor(Color.WHITE);background=android.graphics.drawable.GradientDrawable().apply{shape=android.graphics.drawable.GradientDrawable.OVAL;setColor(0xFF235B47.toInt())};visibility=View.GONE;contentDescription="Expandir painel com dois toques"}
+        fun minimize(value:Boolean){expanded.visibility=if(value)View.GONE else View.VISIBLE;bubble.visibility=if(value)View.VISIBLE else View.GONE;panel.setPadding(if(value)0 else dp(9),if(value)0 else dp(8),if(value)0 else dp(9),if(value)0 else dp(8));panel.background=if(value)null else android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(14).toFloat();setColor(0xF0182521.toInt())}}
+        val titleRow=LinearLayout(this);titleRow.addView(title,LinearLayout.LayoutParams(0,-2,1f));titleRow.addView(button("−"){minimize(true)});expanded.addView(titleRow);expanded.addView(status)
         val row=LinearLayout(this)
         val extra=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;visibility=View.GONE}
         modeButton=button("Jogar"){setEditing(!editing)}
@@ -126,7 +136,7 @@ class AimOverlayService: Service() {
         row.addView(button("Detectar"){scan()})
         row.addView(button("Menu"){extra.visibility=if(extra.visibility==View.VISIBLE) View.GONE else View.VISIBLE})
         row.addView(button("Fechar"){stopSelf()})
-        panel.addView(row)
+        expanded.addView(row)
         val diagRow=LinearLayout(this)
         val reportText=TextView(this).apply{setTextColor(Color.WHITE);textSize=11f;setPadding(dp(6),dp(6),dp(6),dp(6))}
         val reportView=ScrollView(this).apply{visibility=View.GONE;addView(reportText)}
@@ -139,33 +149,40 @@ class AimOverlayService: Service() {
             val ok=runCatching{(getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Pool Aim Pro",report))}.isSuccess
             Toast.makeText(this,if(ok)"Diagnóstico copiado" else "Falha ao copiar",Toast.LENGTH_SHORT).show()
         })
-        panel.addView(diagRow)
-        panel.addView(reportView,LinearLayout.LayoutParams(dp(220),dp(92)))
+        expanded.addView(diagRow)
+        expanded.addView(reportView,LinearLayout.LayoutParams(dp(220),dp(92)))
         fun addRow(vararg buttons:Button){val r=LinearLayout(this);buttons.forEach{r.addView(it)};extra.addView(r)}
         addRow(button("Visão contínua"){
             continuous=!continuous;handler.removeCallbacks(repeatScan)
             if(continuous && capture!=null){lastVision=null;handler.post(repeatScan)}else{continuous=false;status.text="Visão contínua desativada."}
         },button("Grupo"){
-            group=when(group){null->BallKind.SOLID;BallKind.SOLID->BallKind.STRIPE;else->null}
-            status.text="Seu grupo: "+(group?.name?:"não definido")
+            group=when(group){null->BallKind.SOLID;BallKind.SOLID->BallKind.STRIPE;BallKind.STRIPE->BallKind.BLACK;else->null}
+            status.text="Seu grupo: "+(group?.name?:"incerto");routes=emptyList();prediction=null;board.invalidate();if(balls.any{it.id==0})autoAim()
         })
         addRow(button("Mesa"){resetTable()},button("Branca"){setMode("cue","Toque no centro da bola branca.")},button("Bolas"){setMode("balls","Toque nas bolas-alvo, uma por vez.")})
-        addRow(button("Mirar"){setMode("aim","Toque na direção da tacada.")},button("Auto"){autoAim()},button("Limpar"){balls=emptyList();changed();setMode("cue","Marque a branca novamente.")})
+        addRow(button("Mirar"){setMode("aim","Toque na direção da tacada.")},button("Calcular rota"){autoAim()},button("Limpar"){balls=emptyList();changed();setMode("cue","Marque a branca novamente.")})
         addRow(button("Desfazer"){balls=balls.dropLast(1);changed()},button("Força −"){power=(power-0.1).coerceAtLeast(0.1);changed();values()},button("Força +"){power=(power+0.1).coerceAtMost(1.0);changed();values()})
         addRow(button("Efeito −"){spin=(spin-0.25).coerceAtLeast(-1.0);changed();values()},button("Efeito +"){spin=(spin+0.25).coerceAtMost(1.0);changed();values()},button("Zero"){spin=0.0;changed();values()})
-        panel.addView(extra)
-        val p=WindowManager.LayoutParams(-2,-2,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,PixelFormat.TRANSLUCENT).apply{gravity=Gravity.TOP or Gravity.START;x=dp(8);y=dp(8)}
+        addRow(button("Próxima rota"){if(routes.isNotEmpty()){routeIndex=(routeIndex+1)%routes.size;showRoute()}})
+        expanded.addView(extra)
+        panel.addView(expanded);panel.addView(bubble,LinearLayout.LayoutParams(dp(56),dp(56)))
+        val prefs=getSharedPreferences("hub",MODE_PRIVATE)
+        val p=WindowManager.LayoutParams(-2,-2,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,PixelFormat.TRANSLUCENT).apply{gravity=Gravity.TOP or Gravity.START;x=prefs.getInt("x",dp(8));y=prefs.getInt("y",dp(8))}
         wm.addView(panel,p)
-        title.setOnTouchListener(object:View.OnTouchListener{
-            var sx=0f;var sy=0f;var ox=0;var oy=0
+        fun constrain(){val m=android.util.DisplayMetrics();@Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(m);p.x=p.x.coerceIn(0,(m.widthPixels-panel.width).coerceAtLeast(0));p.y=p.y.coerceIn(0,(m.heightPixels-panel.height).coerceAtLeast(0));if(!stopped)wm.updateViewLayout(panel,p)}
+        panel.addOnLayoutChangeListener{_,l,t,r,b,ol,ot,orr,ob->if(r-l!=orr-ol||b-t!=ob-ot)panel.post{if(!stopped)constrain()}}
+        val drag=object:View.OnTouchListener{
+            var sx=0f;var sy=0f;var ox=0;var oy=0;var moved=false;var lastTap=0L
             override fun onTouch(v:View,e:MotionEvent):Boolean{
                 when(e.actionMasked){
-                    MotionEvent.ACTION_DOWN->{sx=e.rawX;sy=e.rawY;ox=p.x;oy=p.y}
-                    MotionEvent.ACTION_MOVE->{p.x=(ox+e.rawX-sx).toInt().coerceAtLeast(0);p.y=(oy+e.rawY-sy).toInt().coerceAtLeast(0);wm.updateViewLayout(panel,p)}
+                    MotionEvent.ACTION_DOWN->{sx=e.rawX;sy=e.rawY;ox=p.x;oy=p.y;moved=false}
+                    MotionEvent.ACTION_MOVE->{if(abs(e.rawX-sx)+abs(e.rawY-sy)>dp(5))moved=true;if(moved){p.x=(ox+e.rawX-sx).toInt();p.y=(oy+e.rawY-sy).toInt();constrain()}}
+                    MotionEvent.ACTION_UP->{prefs.edit().putInt("x",p.x).putInt("y",p.y).apply();if(v===bubble&&!moved){val now=SystemClock.elapsedRealtime();if(now-lastTap<350){lastTap=0L;minimize(false)}else lastTap=now}}
                 }
                 return true
             }
-        })
+        }
+        title.setOnTouchListener(drag);bubble.setOnTouchListener(drag)
     }
     private fun values(){status.text="Força "+(power*100).roundToInt()+"% | efeito "+(spin*100).roundToInt()+"%"}
     private fun setMode(next:String,hint:String){if(busy)return;mode=next;setEditing(true);status.text=hint}
@@ -179,27 +196,36 @@ class AimOverlayService: Service() {
     }
     private fun changed(){
         generation++
-        prediction=null;board.invalidate()
+        routes=emptyList();prediction=null;board.invalidate()
         if(balls.none{it.id==0} || busy || angleSource=="não confirmado")return
         val token=generation;val snapshot=balls;val a=angle;val p=power;val s=spin
         executor.execute {
-            val result=PoolPhysics.predict(snapshot,a,p,s)
-            handler.post{if(!stopped && token==generation){prediction=result;board.invalidate()}}
+            val start=SystemClock.elapsedRealtime();val result=PoolPhysics.predict(snapshot,a,p,s);val elapsed=SystemClock.elapsedRealtime()-start
+            handler.post{if(!stopped && token==generation){physicsMs=elapsed;prediction=result;board.invalidate()}}
         }
     }
+    private fun showRoute(){
+        val route=routes.getOrNull(routeIndex)?:return
+        angle=route.shot.angle;power=route.shot.power;angleSource="modelo"
+        status.text="Rota ${routeIndex+1}/${routes.size} | corte ${route.cutAngle.roundToInt()}° | "+(group?.name?:"Grupo incerto")
+        board.invalidate()
+    }
     private fun autoAim(){
-        if(busy || balls.none{it.id==0} || balls.size<2){status.text="Marque a branca e as bolas primeiro.";return}
-        busy=true;status.text="Calculando…";val snapshot=balls;val s=spin;val token=++generation
+        if(busy||scanning||balls.none{it.id==0}||balls.size<2){status.text="Sem rota: confirme as bolas.";return}
+        busy=true;routes=emptyList();prediction=null;angleSource="não confirmado";board.invalidate()
+        status.text="Calculando rota…"
+        val snapshot=balls;val effect=spin;val token=++generation
+        val allowed=if(kinds.isEmpty())null else kinds.filterValues{if(group==null)it==BallKind.SOLID||it==BallKind.STRIPE else it==group}.keys
         executor.execute {
-            val allowed=if(group==null)null else kinds.filterValues{it==group}.keys
-            val shot=runCatching{PoolPhysics.autoAim(snapshot,s,allowed)}.getOrNull()
+            val start=SystemClock.elapsedRealtime()
+            val result=runCatching{RoutePlanner.calculateFullRoute(snapshot,effect,allowed)}.getOrDefault(emptyList())
+            val elapsed=SystemClock.elapsedRealtime()-start
             handler.post{
                 if(stopped)return@post
                 busy=false
-                if(token!=generation){changed();return@post}
-                if(shot==null)status.text="Nenhuma tacada direta encontrada."
-                else{angle=shot.angle;angleSource="plano simulado";power=shot.power;status.text="Ângulo "+angle.roundToInt()+"° | força "+(power*100).roundToInt()+"%"}
-                changed()
+                if(token!=generation)return@post
+                physicsMs=elapsed;routes=result;routeIndex=0
+                if(routes.isEmpty()){status.text="Sem rota | "+(group?.name?:"Grupo incerto");board.invalidate()}else showRoute()
             }
         }
     }
@@ -209,7 +235,7 @@ class AimOverlayService: Service() {
         scanning=true
         lastReport=null
         scanCount++
-        generation++;prediction=null;angleSource="não confirmado"
+        generation++;routes=emptyList();prediction=null;angleSource="não confirmado"
         setEditing(false)
         board.visibility=View.INVISIBLE
         panel.visibility=View.INVISIBLE
@@ -243,12 +269,9 @@ class AimOverlayService: Service() {
             val prev=lastVision;lastVision=balls
             val stable=prev!=null && prev.size==balls.size && balls.all{b->prev.any{(it.id==0)==(b.id==0) && (it.p-b.p).length()<5}}
             val solids=kinds.values.count{it==BallKind.SOLID};val stripes=kinds.values.count{it==BallKind.STRIPE}
-            val guide=result.guideAngle
             val consistent=solids<=7&&stripes<=7&&kinds.values.count{it==BallKind.BLACK}<=1
-            if(guide!=null){angle=guide;angleSource="guia visual"}
-            val suffix=if(!consistent)" | tipos incertos" else if(guide==null)" | ângulo não confirmado" else " | guia visual"
-            status.text="Detectadas: "+balls.size+suffix
-            if(guide!=null&&(!continuous || stable))changed()else board.invalidate()
+            status.text="Detectadas: "+balls.size+if(!consistent)" | tipos incertos" else " | "+(group?.name?:"Grupo incerto")
+            if(consistent&&(!continuous||stable))autoAim()else board.invalidate()
         }}
     }
     private fun tap(p:PointF){
@@ -282,6 +305,8 @@ class AimOverlayService: Service() {
             if(oldw>0 && oldh>0 && (w!=oldw || h!=oldh) && ::modeButton.isInitialized){handler.post{if(!stopped&&!scanning&&tableDisplayKey!=null&&tableDisplayKey!=displayKey())resetTable("Mudança real de resolução/orientação")}}
         }
         override fun onDraw(c:Canvas){
+            val started=SystemClock.elapsedRealtimeNanos()
+            try {
             super.onDraw(c)
             paint.pathEffect=null;paint.style=Paint.Style.STROKE;paint.strokeWidth=dp(2).toFloat();paint.color=Color.CYAN
             first?.let{c.drawCircle(it.x,it.y,dp(6).toFloat(),paint)}
@@ -289,6 +314,10 @@ class AimOverlayService: Service() {
             fun x(p:Vec)=t.left+(p.x/PoolPhysics.WIDTH*t.width()).toFloat()
             fun y(p:Vec)=t.top+(p.y/PoolPhysics.HEIGHT*t.height()).toFloat()
             if(editing)c.drawRect(t,paint)
+            routes.getOrNull(routeIndex)?.let{route->
+                fun drawTrack(points:List<Vec>,color:Int){if(points.size<2)return;paint.color=color;paint.style=Paint.Style.STROKE;paint.pathEffect=DashPathEffect(floatArrayOf(dp(6).toFloat(),dp(4).toFloat()),0f);val path=Path();points.forEachIndexed{i,p->if(i==0)path.moveTo(x(p),y(p))else path.lineTo(x(p),y(p))};c.drawPath(path,paint)}
+                drawTrack(route.approach,Color.WHITE);drawTrack(listOf(route.ghost,route.target),Color.YELLOW);drawTrack(route.targetPath,0xFF4ADE80.toInt());paint.pathEffect=null;paint.color=Color.WHITE;paint.style=Paint.Style.STROKE;c.drawCircle(x(route.ghost),y(route.ghost),(PoolPhysics.R/PoolPhysics.WIDTH*t.width()).toFloat(),paint);paint.style=Paint.Style.FILL;paint.textSize=dp(11).toFloat();c.drawText(route.cutAngle.roundToInt().toString()+"°",x(route.ghost)+dp(10),y(route.ghost)-dp(10),paint);paint.style=Paint.Style.STROKE
+            }
             prediction?.tracks?.forEach{(id,track)->
                 paint.color=if(id==0)Color.WHITE else Color.YELLOW
                 paint.pathEffect=DashPathEffect(floatArrayOf(dp(6).toFloat(),dp(4).toFloat()),0f)
@@ -301,6 +330,7 @@ class AimOverlayService: Service() {
                 paint.color=if(b.id==0)Color.WHITE else Color.YELLOW
                 c.drawCircle(x(b.p),y(b.p),(PoolPhysics.R/PoolPhysics.WIDTH*t.width()).toFloat(),paint)
             }
+            }finally{renderMs=(SystemClock.elapsedRealtimeNanos()-started)/1_000_000.0}
         }
     }
     override fun onDestroy(){

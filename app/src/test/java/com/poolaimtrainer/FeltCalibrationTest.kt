@@ -9,7 +9,7 @@ class FeltCalibrationTest {
         return p
     }
     @Test fun mutedBlueDetectedByFallback(){
-        val p=fixture(0xff52677a.toInt())
+        val p=fixture(0xff566777.toInt())
         assertNull(TableVision.detect(960,432,p))
         val t=requireNotNull(TableVision.detect(960,432,p,autoCalibration=true))
         assertEquals("azul",t.feltCalibration?.name)

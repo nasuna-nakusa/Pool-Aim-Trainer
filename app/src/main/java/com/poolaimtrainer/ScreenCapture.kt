@@ -30,6 +30,7 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val trace
     fun calibrationState()=savedRange?.let{"ranges_"+it.name}?:"auto_default"
     fun traceCalibration(){val saved=savedRange;if(saved==null)trace.add("calibracao.auto_default aplicada | hsv_verde=[35,85,40,255,30,255] hsv_azul=[90,130,40,255,30,255]")else trace.add("calibracao.carregada | range_vencedor=${saved.name} hsv=${saved.values()}")}
     private var copied:(()->Unit)?=null
+    private var pendingMask:OverlayPixelFilter.Mask?=null
     private var width=0
     private var height=0
     private var request:((ScreenTable?,Int,Int)->Unit)?=null
@@ -75,6 +76,7 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val trace
                     trace.add("reader.frame_aceito req=$requests ${img.width}x${img.height} | "+readerStats())
                     request=null
                     val onCopied=copied;copied=null
+                    val requestedMask=pendingMask;pendingMask=null
                     var stage="leitura_rgba"
                     var sw=0;var sh=0
                     var details=""
@@ -98,12 +100,16 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val trace
                     trace.add("reader.copia_concluida req=$requests frame=${sw}x${sh} tempo=${readMs}ms")
                     onCopied?.invoke()
                     val visionStart=android.os.SystemClock.elapsedRealtime()
+                    stage="filtro_overlay"
+                    val filtered=OverlayPixelFilter.remove(sw,sh,pixels,requestedMask)
+                    details+=" | vision.overlay_pixels_descartados=${filtered.removed}"
+                    trace.add("vision.overlay_pixels_descartados=${filtered.removed} req=$requests")
                     stage="detector"
                     val raw=if(total>0&&dark*100>=98*total){
                         stage="frame_sem_conteudo_util"
                         trace.add("detect.frame_sem_conteudo_util req=$requests | "+details+" | verificacao: captura escura, ranges HSV não recuperam pixels ausentes")
                         null
-                    }else TableVision.detect(sw,sh,pixels,cache=null,calibration=savedRange,autoCalibration=true){step->
+                    }else TableVision.detect(sw,sh,pixels,cache=null,calibration=savedRange,autoCalibration=true,overlayMask=filtered.mask){step->
                         stage=step
                         if(step.startsWith("detect.")||step.startsWith("mesa_sem_candidato"))trace.add(step)
                     }
@@ -148,14 +154,14 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val trace
         reader=next;width=w;height=h;old?.close()
         trace.add("reader.resize concluido; reader antigo fechado")
     }
-    fun scan(onCopied:()->Unit={},callback:(ScreenTable?,Int,Int)->Unit){
+    fun scan(mask:OverlayPixelFilter.Mask?=null,onCopied:()->Unit={},callback:(ScreenTable?,Int,Int)->Unit){
         trace.add("reader.scan solicitacao enviada")
         val posted=worker.post{
             if(closed){trace.add("reader.scan recusado: fechado");lastDiagnostic="Captura encerrada";callback(null,0,0);return@post}
             requests++
             trace.add("reader.scan req=$requests pendente_anterior=${request!=null} | "+readerStats())
-            lastDiagnostic="Aguardando frame";request=callback;copied=onCopied;readyAt=android.os.SystemClock.elapsedRealtime()+320
-            worker.postDelayed({if(request===callback){trace.add("reader.timeout req=$requests | "+readerStats());request=null;copied=null;lastDiagnostic="Timeout: nenhum frame disponível após solicitação";callback(null,0,0)}},2500)
+            lastDiagnostic="Aguardando frame";request=callback;copied=onCopied;pendingMask=mask;readyAt=android.os.SystemClock.elapsedRealtime()+320
+            worker.postDelayed({if(request===callback){trace.add("reader.timeout req=$requests | "+readerStats());request=null;copied=null;pendingMask=null;lastDiagnostic="Timeout: nenhum frame disponível após solicitação";callback(null,0,0)}},2500)
         }
         if(!posted)trace.add("reader.scan falha: Handler.post=false")
     }
@@ -163,7 +169,7 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val trace
     private fun closeInternal(stop:Boolean){
         if(closed)return
         trace.add("reader.closeInternal stop=$stop | "+readerStats())
-        closed=true;request=null;copied=null;display?.release();reader?.close();projection.unregisterCallback(cb)
+        closed=true;request=null;copied=null;pendingMask=null;display?.release();reader?.close();projection.unregisterCallback(cb)
         if(stop)projection.stop()
         thread.quitSafely()
     }

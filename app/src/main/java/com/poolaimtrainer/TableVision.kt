@@ -91,7 +91,7 @@ object TableVision {
         }
         return opened
     }
-    fun detect(w:Int,h:Int,pixels:IntArray,cache:TableCache?=null,calibration:FeltRange?=null,autoCalibration:Boolean=false,report:(String)->Unit={}):ScreenTable? {
+    fun detect(w:Int,h:Int,pixels:IntArray,cache:TableCache?=null,calibration:FeltRange?=null,autoCalibration:Boolean=false,overlayMask:OverlayPixelFilter.Mask?=null,report:(String)->Unit={}):ScreenTable? {
         report("validar_frame")
         if(w<160 || h<100 || pixels.size!=w*h)return null
         var selected:ScreenTable?=null
@@ -162,6 +162,12 @@ object TableVision {
         }
         val t=selected?:return null
         fun isFelt(c:Int):Boolean=fallbackRange?.matches(FeltCalibration.hsv(c))?:near(hue(c),felt)
+        if(overlayMask!=null&&overlayMask.fraction(t.left,t.top,t.right,t.bottom)>.10){
+            var valid=0;var sampled=0
+            for(y in t.top until t.bottom step 3)for(x in t.left until t.right step 3){if(overlayMask.covered[y*w+x])continue;sampled++;if(isFelt(pixels[y*w+x]))valid++}
+            if(sampled==0||valid.toDouble()/sampled<.63){report("mesa_rejeitada_overlay");return null}
+        }
+        if(autoCalibration&&fallbackRange==null&&felt>=0){val name=FeltCalibration.defaults.firstOrNull{it.name!="cinza"&&(felt*10+5) in it.hMin..it.hMax}?.name?:"histograma";report("detect.mesa tentativas=[histograma] sucesso=$name area=${((t.right-t.left).toDouble()*(t.bottom-t.top)*100/(w*h)).roundToInt()}%")}
         report("mesa_validada")
         val width=t.right-t.left;val height=t.bottom-t.top
         val r=width*0.012; if(r<3)return null
@@ -195,6 +201,7 @@ object TableVision {
             if(pocketPositions.any{hypot(cx-it.first,cy-it.second)<r*2.1}){rejectedPocket++;continue}
             val sample=ArrayList<Int>()
             val rr=min(bw,bh)*0.43
+            if(overlayMask?.diskFraction(cx,cy,rr)?.let{it>.50}==true)continue
             for(yy in y0..y1)for(xx in x0..x1)if(hypot(xx-cx,yy-cy)<=rr)sample.add(pixels[yy*w+xx])
             out.add(observation(sample.toIntArray(),(cx-t.left)/width,(cy-t.top)/height,pixels,w,cx,cy,min(bw,bh)*.5))
         }
@@ -209,6 +216,7 @@ object TableVision {
                 if(out.any{hypot(it.x*width+t.left-c.x,it.y*height+t.top-c.y)<max(r,c.radius.toDouble())*1.4})continue
                 val sample=ArrayList<Int>()
                 val rr=c.radius*.70
+                if(overlayMask?.diskFraction(c.x.toDouble(),c.y.toDouble(),rr)?.let{it>.50}==true)continue
                 for(y in c.y-c.radius..c.y+c.radius)for(x in c.x-c.radius..c.x+c.radius)if(hypot((x-c.x).toDouble(),(y-c.y).toDouble())<=rr)sample.add(pixels[y*w+x])
                 if(sample.isEmpty())continue
                 val candidate=observation(sample.toIntArray(),(c.x-t.left).toDouble()/width,(c.y-t.top).toDouble()/height,pixels,w,c.x.toDouble(),c.y.toDouble(),c.radius.toDouble())

@@ -60,6 +60,12 @@ class AimOverlayService: Service() {
     private val detectTrace=DetectTrace()
     private var completedScans=0
     private var validScans=0
+    private var drawingReady=false
+    private var drawingFailures=0
+    private fun updateDrawingGate(valid:Boolean){
+        if(valid){drawingFailures=0;drawingReady=true}else{drawingFailures++;if(drawingFailures>3)drawingReady=false}
+        detectTrace.add("overlay.guard desenho_ativo=$drawingReady falhas=$drawingFailures")
+    }
     private var lastSkip=""
     private fun traceState()="modo=$mode mesa=${table!=null} calibracao=${tableDisplayKey?:capture?.calibrationState()?:"ausente"} bolas=${balls.size} analises=$scanCount continuous=$continuous scanning=$scanning busy=$busy captura=${capture!=null}"
     private fun displayKey():String {
@@ -69,18 +75,15 @@ class AimOverlayService: Service() {
         @Suppress("DEPRECATION") val rotation=d.rotation
         return "${m.widthPixels}x${m.heightPixels}/$rotation"
     }
-    private fun secureFlagsApplied():Boolean {
-        if(!::params.isInitialized||!::panel.isInitialized)return false
-        val panelParams=panel.layoutParams as? WindowManager.LayoutParams ?: return false
-        return (params.flags and WindowManager.LayoutParams.FLAG_SECURE)!=0 &&
-            (panelParams.flags and WindowManager.LayoutParams.FLAG_SECURE)!=0
-    }
     private fun overlayState():String {
-        if(!::board.isInitialized||!::panel.isInitialized)return "overlay_indisponivel"
-        return "overlay.flags_secure_aplicado=${secureFlagsApplied()} | painel_visivel=${panel.visibility==View.VISIBLE} | desenho_visivel=${board.visibility==View.VISIBLE} | painel_alpha=${panel.alpha} | desenho_alpha=${board.alpha}"
+        if(!::board.isInitialized||!::panel.isInitialized||!::params.isInitialized)return "overlay_indisponivel"
+        val p=panel.layoutParams as? WindowManager.LayoutParams
+        val panelSecure=p!=null&&(p.flags and WindowManager.LayoutParams.FLAG_SECURE)!=0
+        val boardSecure=(params.flags and WindowManager.LayoutParams.FLAG_SECURE)!=0
+        return "overlay.painel_flags_secure=$panelSecure | overlay.desenho_flags_secure=$boardSecure | painel_visivel=${panel.visibility==View.VISIBLE} | desenho_visivel=${board.visibility==View.VISIBLE} | desenho_ativo=$drawingReady | falhas_desenho=$drawingFailures"
     }
     private fun diagnostic():String=buildString{
-        appendLine("Pool Aim Pro 1.4.6 — Diagnóstico")
+        appendLine("Pool Aim Pro 1.4.7 — Diagnóstico")
         appendLine("Pacote: "+packageName)
         appendLine("Android: "+Build.VERSION.RELEASE+" / API "+Build.VERSION.SDK_INT)
         appendLine("Dispositivo: "+Build.MODEL)
@@ -147,11 +150,11 @@ class AimOverlayService: Service() {
         if(existing){status.text=if(capture!=null)"Visão pronta. Toque em Detectar." else "Captura indisponível.";return START_NOT_STICKY}
         wm=getSystemService(WINDOW_SERVICE) as WindowManager
         board=Guide()
-        params=WindowManager.LayoutParams(-1,-1,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_SECURE,PixelFormat.TRANSLUCENT).apply{alpha=0.65f;gravity=Gravity.TOP or Gravity.START}
+        params=WindowManager.LayoutParams(-1,-1,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,PixelFormat.TRANSLUCENT).apply{alpha=0.65f;gravity=Gravity.TOP or Gravity.START}
         try {
             wm.addView(board,params)
             createPanel()
-            detectTrace.add("overlay.flags_secure_aplicado="+secureFlagsApplied()+" | "+overlayState())
+            detectTrace.add(overlayState())
         } catch(e:Exception){stopSelf()}
         return START_NOT_STICKY
     }
@@ -163,7 +166,7 @@ class AimOverlayService: Service() {
     private fun createPanel(){
         panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(9),dp(8),dp(9),dp(8));background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(14).toFloat();setColor(0xF0182521.toInt())}}
         status=TextView(this).apply{setTextColor(Color.WHITE);textSize=11f;text=if(capture!=null)"Abra a mesa e toque Detectar." else "Abra a mesa; marque os 2 cantos."}
-        val title=TextView(this).apply{text="POOL AIM PRO  •  1.4.6";textSize=14f;setTextColor(0xFF86EFAC.toInt());setPadding(dp(4),dp(2),dp(4),dp(6))}
+        val title=TextView(this).apply{text="POOL AIM PRO  •  1.4.7";textSize=14f;setTextColor(0xFF86EFAC.toInt());setPadding(dp(4),dp(2),dp(4),dp(6))}
         val expanded=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         val bubble=TextView(this).apply{text="P";gravity=Gravity.CENTER;textSize=24f;setTextColor(Color.WHITE);background=android.graphics.drawable.GradientDrawable().apply{shape=android.graphics.drawable.GradientDrawable.OVAL;setColor(0xFF235B47.toInt())};visibility=View.GONE;contentDescription="Expandir painel com dois toques"}
         fun minimize(value:Boolean){expanded.visibility=if(value)View.GONE else View.VISIBLE;bubble.visibility=if(value)View.VISIBLE else View.GONE;panel.setPadding(if(value)0 else dp(9),if(value)0 else dp(8),if(value)0 else dp(9),if(value)0 else dp(8));panel.background=if(value)null else android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(14).toFloat();setColor(0xF0182521.toInt())}}
@@ -243,11 +246,11 @@ class AimOverlayService: Service() {
     }
     private fun values(){status.text="Força "+(power*100).roundToInt()+"% | efeito "+(spin*100).roundToInt()+"%"}
     private fun setMode(next:String,hint:String){detectTrace.add("setMode($next) solicitado | "+traceState());if(busy||scanning)return;continuous=false;handler.removeCallbacks(repeatScan);mode=next;setEditing(true);status.text=hint}
-    private fun resetTable(reason:String="Solicitação manual"){detectTrace.add("resetTable: motivo=$reason | "+traceState());whiteSource="perdida";whiteMissed=0;angleSource="não confirmado";resetReason=reason;tableDisplayKey=null;lastReport=null;first=null;table=null;balls=emptyList();kinds=emptyMap();lastVision=null;changed();setMode("calibrate","Marque os 2 cantos opostos do campo.")}
+    private fun resetTable(reason:String="Solicitação manual"){drawingReady=false;drawingFailures=0;detectTrace.add("resetTable: motivo=$reason | "+traceState());whiteSource="perdida";whiteMissed=0;angleSource="não confirmado";resetReason=reason;tableDisplayKey=null;lastReport=null;first=null;table=null;balls=emptyList();kinds=emptyMap();lastVision=null;changed();setMode("calibrate","Marque os 2 cantos opostos do campo.")}
     private fun setEditing(value:Boolean){
         detectTrace.add("setEditing($value) | "+traceState())
         editing=value
-        params.flags=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_SECURE or (if(value) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+        params.flags=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or (if(value) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
         wm.updateViewLayout(board,params)
         modeButton.text=if(value)"Jogar" else "Editar"
         if(!value)status.text="Modo jogo: controles manuais."
@@ -287,6 +290,22 @@ class AimOverlayService: Service() {
             }
         }
     }
+    private fun drawingMask():OverlayPixelFilter.Mask?{
+        if(!drawingReady||editing||!::board.isInitialized)return null
+        val m=android.util.DisplayMetrics()
+        @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(m)
+        if(m.widthPixels<=0||m.heightPixels<=0)return null
+        val scale=min(1.0,960.0/max(m.widthPixels,m.heightPixels))
+        val w=(m.widthPixels*scale).roundToInt();val h=(m.heightPixels*scale).roundToInt()
+        val bmp=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
+        return try{
+            val canvas=Canvas(bmp);canvas.scale(w.toFloat()/m.widthPixels,h.toFloat()/m.heightPixels)
+            val loc=IntArray(2);board.getLocationOnScreen(loc);canvas.translate(loc[0].toFloat(),loc[1].toFloat())
+            board.draw(canvas)
+            val pixels=IntArray(w*h);bmp.getPixels(pixels,0,w,0,0,w,h)
+            OverlayPixelFilter.fromAlpha(w,h,pixels)
+        }finally{bmp.recycle()}
+    }
     private fun scan(){
         val session=capture?:run{detectTrace.add("scan recusado: captura indisponível");status.text="Ative visão automática no aplicativo.";return}
         if(scanning || busy){detectTrace.add("scan recusado | "+traceState());return}
@@ -295,15 +314,17 @@ class AimOverlayService: Service() {
         scanCount++
         detectTrace.add("scan.inicio | "+traceState())
         detectTrace.add("detect.precondicao: modo=$mode calibracao=${session.calibrationState()} early_return=false (modo e calibração não bloqueiam TableVision)")
+        val mask=runCatching{drawingMask()}.getOrNull()
         detectTrace.add("scan: limpa rotas e previsão (comportamento existente)")
         generation++;aimedRoute=null;aimDetected=false;routes=emptyList();prediction=null;angleSource="não confirmado"
         setEditing(false)
         detectTrace.add("scan.overlay_estado antes | "+overlayState())
-        session.scan{result,w,h->handler.post{
+        session.scan(mask=mask){result,w,h->handler.post{
             if(stopped)return@post
             scanning=false
             detectTrace.add("scan.overlay_estado depois | "+overlayState())
             completedScans++
+            updateDrawingGate(result!=null&&w>0&&h>0&&result.balls.size>=5)
             detectTrace.add("scan.callback UI frame=${w}x${h} mesa=${result!=null} | "+traceState())
             if(result==null || w<=0 || h<=0){
                 whiteSource="perdida";whiteMissed=0;lastScanSummary="Análise sem resultado; frame ${w}x${h}";lastVision=null;prediction=null;board.invalidate();status.text=if(session.lastDiagnostic.contains("excecao="))"Erro interno; copie o diagnóstico." else "Sem resultado; copie o diagnóstico.";return@post
@@ -386,6 +407,7 @@ class AimOverlayService: Service() {
             val started=SystemClock.elapsedRealtimeNanos()
             try {
             super.onDraw(c)
+            if(!editing&&!drawingReady)return
             paint.pathEffect=null;paint.style=Paint.Style.STROKE;paint.strokeWidth=dp(2).toFloat();paint.color=Color.CYAN
             first?.let{c.drawCircle(it.x,it.y,dp(6).toFloat(),paint)}
             val t=table?:return

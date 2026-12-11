@@ -45,15 +45,15 @@ object AimedRoutePlanner {
         if(!angle.isFinite())return null
         val cue=balls.singleOrNull{it.id==0&&!it.sunk}?:return null
         val a=Math.toRadians(angle);val hit=hit(balls,Vec(cos(a),sin(a)),maxDistance)?:return null
-        val choices=pocketChoices(balls,cue.p,hit.target)
         val start=System.nanoTime()
+        val choices=pocketChoices(balls,cue.p,hit.target)
         fun segment(a:Vec,b:Vec,label:String)=balls.filter{!it.sunk&&it.id!=0&&it.id!=hit.target.id&&segmentDistance(it.p,a,b)<2*R-1e-6}.map{RouteBlocker(it,a,label)}
         fun blocked(choice:PocketChoice)=segment(cue.p,choice.ghost,"aproximacao")+segment(hit.target.p,PoolPhysics.pockets[choice.id],"alvo_cacapa")
         val ranked=choices.map{it to blocked(it)}
         val best=ranked.firstOrNull{it.second.isEmpty()}?:ranked.firstOrNull()
         val current=segment(cue.p,hit.contact,"mira")
         val obstacles=(current+best?.second.orEmpty()).distinctBy{it.ball.id to it.segment}
-        val alternative=if(obstacles.any{it.segment=="alvo_cacapa"})ranked.firstOrNull{it.first.id!=best?.first?.id&&it.second.isEmpty()}?.first else null
+        val alternative=if(obstacles.any{it.segment=="alvo_cacapa"})ranked.firstOrNull{it.first.id!=best?.first?.id&&it.second.none{block->block.segment=="alvo_cacapa"}}?.first else null
         val bank=if(best!=null&&obstacles.any{it.segment!="alvo_cacapa"}&&best.second.none{it.segment=="alvo_cacapa"}){
             RoutePlanner.bankPoints(cue.p,best.first.ghost).sortedBy{(it-cue.p).length()}.firstOrNull{p->
                 segment(cue.p,p,"rebote").isEmpty()&&segment(p,best.first.ghost,"rebote").isEmpty()&&

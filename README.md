@@ -33,7 +33,7 @@ Alguns apps bloqueiam sobreposições; não há tentativa de contornar essa prot
 
 ## Instalação
 1. Abra a aba Actions do repositório e selecione uma execução bem-sucedida de Pool Aim Pro (legado).
-2. Baixe o artefato Pool-Aim-Pro-1.4.2-legacy (ZIP), extraia Pool-Aim-Pro-1.4.2-legacy.apk e instale no Android.
+2. Baixe o artefato Pool-Aim-Pro-1.4.3-legacy (ZIP), extraia Pool-Aim-Pro-1.4.3-legacy.apk e instale no Android.
 3. O APK é de desenvolvimento, assinado com chave debug; não é uma publicação na Play Store.
 
 ## Desenvolvimento
@@ -71,3 +71,6 @@ Branca fora do voto, retenção por três observações, fallback conservador pe
 
 ## 1.4.2 — rollback controlado, etapa 1
 Baseline de visão e captura do commit b9b84e1327136dcec739f6fe70a764d4a6951f30, com as diferenças explícitas: visão síncrona na thread de ImageReader, cache de mesa desativado e tracker da 1.4.1 preservado. Restabelece resolução 960px, amostragem original, detector circular original, intervalo de captura e ocultação de sobreposição do baseline. O classificador bruto não muda; anexamos evidência de neutralidade e brilho ao tracker. Nenhuma migração de preferências, otimização adicional ou nova renderização nesta etapa. Gate de aceitação no dispositivo: mesa completa com 16 bolas visíveis, 3 análises válidas consecutivas em 960x432, 16 observações brutas e branca confirmada, sem timeout ou erro. Não avançar até validação. A ocultação breve e o flicker anterior podem retornar temporariamente.
+
+## 1.4.3 — alvo sob a mira
+Captura e cache preservados da 1.4.2. Seleção por linha visual em Kotlin, interseção analítica e geometria de caçapas, avisos de obstáculos e alternativas geométricas. A estimativa para a caçapa não é a trajetória garantida da mira atual. O tempo de blockers inclui ranking de caçapas. Classificação opcional por anéis e histórico 6/10 no commit 6edfd1550e20f7808e4cfdcd2776dbce82e360ab, reversível independentemente. Sem mudanças no layout ou nas preferências do HUB, auto-calibração ou otimização geral. O modo rank não existe nesta variante. Validação em dispositivo pendente.

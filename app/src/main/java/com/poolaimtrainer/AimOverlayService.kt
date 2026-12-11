@@ -46,7 +46,7 @@ class AimOverlayService: Service() {
     private var scanCount=0
     private var lastReport:String?=null
     private fun diagnostic():String=buildString{
-        appendLine("Pool Aim Pro 1.3.1 — Diagnóstico")
+        appendLine("Pool Aim Pro 1.3.2 — Diagnóstico")
         appendLine("Pacote: "+packageName)
         appendLine("Android: "+Build.VERSION.RELEASE+" / API "+Build.VERSION.SDK_INT)
         appendLine("Dispositivo: "+Build.MODEL)
@@ -102,7 +102,7 @@ class AimOverlayService: Service() {
     private fun createPanel(){
         panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(9),dp(8),dp(9),dp(8));background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(14).toFloat();setColor(0xF0182521.toInt())}}
         status=TextView(this).apply{setTextColor(Color.WHITE);textSize=11f;text=if(capture!=null)"Abra a mesa e toque Detectar." else "Abra a mesa; marque os 2 cantos."}
-        val title=TextView(this).apply{text="POOL AIM PRO  •  1.3.1";textSize=14f;setTextColor(0xFF86EFAC.toInt());setPadding(dp(4),dp(2),dp(4),dp(6))}
+        val title=TextView(this).apply{text="POOL AIM PRO  •  1.3.2";textSize=14f;setTextColor(0xFF86EFAC.toInt());setPadding(dp(4),dp(2),dp(4),dp(6))}
         panel.addView(title);panel.addView(status)
         val row=LinearLayout(this)
         val extra=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;visibility=View.GONE}
@@ -211,7 +211,7 @@ class AimOverlayService: Service() {
             fun y(p:Int)=p.toFloat()/h*metrics.heightPixels-loc[1]
             table=RectF(x(result.left),y(result.top),x(result.right),y(result.bottom))
             val white=result.balls.filter{it.kind==BallKind.WHITE}
-            lastScanSummary="Frame ${w}x${h} | mesa=${result.right-result.left}x${result.bottom-result.top} | candidatos=${result.balls.size} | "+BallKind.values().joinToString { k->"$k=${result.balls.count{it.kind==k}}" }
+            lastScanSummary="Frame ${w}x${h} | mesa=${result.right-result.left}x${result.bottom-result.top} | candidatos=${result.balls.size} | "+BallKind.values().joinToString { k->"$k=${result.balls.count{it.kind==k}}" }+" | "+result.diagnostics
             if(white.size!=1){
                 continuous=false;handler.removeCallbacks(repeatScan)
                 val candidates=result.balls.take(15)

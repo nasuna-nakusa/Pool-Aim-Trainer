@@ -4,7 +4,7 @@ import kotlin.math.*
 
 enum class BallKind { WHITE, BLACK, SOLID, STRIPE, UNKNOWN }
 data class ScreenBall(val x:Double,val y:Double,val kind:BallKind)
-data class ScreenTable(val left:Int,val top:Int,val right:Int,val bottom:Int,val balls:List<ScreenBall>)
+data class ScreenTable(val left:Int,val top:Int,val right:Int,val bottom:Int,val balls:List<ScreenBall>,val diagnostics:String="")
 /** Local heuristic for flat, overhead, uniformly colored pool tables. No network. */
 object TableVision {
     private fun rgb(c:Int)=intArrayOf((c ushr 16) and 255,(c ushr 8) and 255,c and 255)
@@ -33,6 +33,22 @@ object TableVision {
             chromatic/n>=0.48 -> BallKind.SOLID
             else -> BallKind.UNKNOWN
         }
+    }
+    // Remove narrow connections before computing connected components.
+    private fun openMask(mask:BooleanArray,w:Int,h:Int,left:Int,top:Int,right:Int,bottom:Int,radius:Int):BooleanArray {
+        val offsets=mutableListOf<Pair<Int,Int>>()
+        for(dy in -radius..radius)for(dx in -radius..radius)if(dx*dx+dy*dy<=radius*radius)offsets.add(dx to dy)
+        val eroded=BooleanArray(mask.size)
+        for(y in top+radius until bottom-radius)for(x in left+radius until right-radius){
+            val i=y*w+x
+            if(mask[i]&&offsets.all{(dx,dy)->mask[i+dy*w+dx]})eroded[i]=true
+        }
+        val opened=BooleanArray(mask.size)
+        for(y in top+radius until bottom-radius)for(x in left+radius until right-radius){
+            val i=y*w+x
+            if(eroded[i])for((dx,dy) in offsets)opened[i+dy*w+dx]=true
+        }
+        return opened
     }
     fun detect(w:Int,h:Int,pixels:IntArray):ScreenTable? {
         if(w<160 || h<100 || pixels.size!=w*h)return null
@@ -64,31 +80,37 @@ object TableVision {
         val width=t.right-t.left;val height=t.bottom-t.top
         val r=width*0.012; if(r<3)return null
         val left=t.left+1;val top=t.top+1;val right=t.right-1;val bottom=t.bottom-1
+        val foreground=BooleanArray(w*h)
+        for(y in top until bottom)for(x in left until right)foreground[y*w+x]=!near(hue(pixels[y*w+x]),felt)
+        val kernelRadius=(r*.28).roundToInt().coerceIn(1,4)
+        val opened=openMask(foreground,w,h,left,top,right,bottom,kernelRadius)
         val visited=BooleanArray(w*h);val queue=IntArray(w*h);val out=mutableListOf<ScreenBall>()
+        var components=0;var rejectedSize=0;var rejectedShape=0;var rejectedPocket=0
         val pocketPositions=listOf(t.left to t.top,(t.left+t.right)/2 to t.top,t.right to t.top,t.left to t.bottom,(t.left+t.right)/2 to t.bottom,t.right to t.bottom)
         // Segment non-felt regions; reject elongated cue sticks, guidelines and rail fragments.
         for(y in top until bottom)for(x in left until right){
             val start=y*w+x
-            if(visited[start] || near(hue(pixels[start]),felt))continue
+            if(visited[start] || !opened[start])continue
+            components++
             var head=0;var tail=1;queue[0]=start;visited[start]=true
             var x0=x;var x1=x;var y0=y;var y1=y
             while(head<tail){
                 val i=queue[head++];val xx=i%w;val yy=i/w
                 x0=min(x0,xx);x1=max(x1,xx);y0=min(y0,yy);y1=max(y1,yy)
-                fun add(j:Int){if(!visited[j] && !near(hue(pixels[j]),felt)){visited[j]=true;queue[tail++]=j}}
+                fun add(j:Int){if(!visited[j] && opened[j]){visited[j]=true;queue[tail++]=j}}
                 if(xx>left)add(i-1);if(xx<right-1)add(i+1);if(yy>top)add(i-w);if(yy<bottom-1)add(i+w)
             }
             val bw=x1-x0+1;val bh=y1-y0+1
-            if(bw !in (r*0.95).toInt()..(r*2.9).toInt() || bh !in (r*0.95).toInt()..(r*2.9).toInt())continue
-            if(bw.toDouble()/bh !in 0.65..1.55 || tail.toDouble()/(bw*bh)<0.48)continue
+            if(bw !in (r*1.5).toInt()..(r*2.9).toInt() || bh !in (r*1.5).toInt()..(r*2.9).toInt()){rejectedSize++;continue}
+            if(bw.toDouble()/bh !in 0.65..1.55 || tail.toDouble()/(bw*bh)<0.48){rejectedShape++;continue}
             val cx=(x0+x1)/2.0;val cy=(y0+y1)/2.0
-            if(pocketPositions.any{hypot(cx-it.first,cy-it.second)<r*2.1})continue
+            if(pocketPositions.any{hypot(cx-it.first,cy-it.second)<r*2.1}){rejectedPocket++;continue}
             val sample=ArrayList<Int>()
             val rr=min(bw,bh)*0.43
             for(yy in y0..y1)for(xx in x0..x1)if(hypot(xx-cx,yy-cy)<=rr)sample.add(pixels[yy*w+xx])
             val kind=classify(sample.toIntArray())
             out.add(ScreenBall((cx-t.left)/width,(cy-t.top)/height,kind))
         }
-        return t.copy(balls=out.take(16))
+        return t.copy(balls=out.take(16),diagnostics="felt_bin=$felt | opening_radius=$kernelRadius | components=$components | rejected_size=$rejectedSize | rejected_shape=$rejectedShape | rejected_pocket=$rejectedPocket | accepted=${out.size}")
     }
 }

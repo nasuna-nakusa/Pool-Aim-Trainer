@@ -16,4 +16,15 @@ class TableVisionTest {
         val result=TableVision.detect(w,h,p)
         assertNotNull(result);assertTrue(result!!.balls.any{it.kind==BallKind.WHITE})
     }
+    @Test fun separatesDisksConnectedByThinLine(){
+        val w=800;val h=450;val p=IntArray(w*h){0xff292929.toInt()}
+        for(y in 75 until 375)for(x in 100 until 700)p[y*w+x]=0xff087b48.toInt()
+        for(x in 300..450)p[220*w+x]=0xffeeeeee.toInt()
+        for((cx,color) in listOf(300 to 0xffeeeeee.toInt(),450 to 0xffdb3030.toInt())){
+            for(y in 211..229)for(x in cx-9..cx+9)if((x-cx)*(x-cx)+(y-220)*(y-220)<=64)p[y*w+x]=color
+        }
+        val result=requireNotNull(TableVision.detect(w,h,p))
+        assertEquals(result.diagnostics,1,result.balls.count{it.kind==BallKind.WHITE})
+        assertEquals(result.diagnostics,1,result.balls.count{it.kind==BallKind.SOLID})
+    }
 }

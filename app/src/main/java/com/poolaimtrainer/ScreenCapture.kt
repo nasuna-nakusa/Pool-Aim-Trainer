@@ -15,7 +15,7 @@ import android.view.WindowManager
 import kotlin.math.*
 
 /** A user-authorized capture session; only a requested frame is analyzed and no frame is retained. */
-class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val onStopped:()->Unit) {
+class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val trace:DetectTrace=DetectTrace(),private val onStopped:()->Unit) {
     private val thread=HandlerThread("pool-capture").apply{start()}
     private val worker=Handler(thread.looper)
     private val density=context.resources.displayMetrics.densityDpi
@@ -30,11 +30,18 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val onSto
     private var height=0
     private var request:((ScreenTable?,Int,Int)->Unit)?=null
     private var readyAt=0L
+    private var requests=0L
+    @Volatile private var readerEvents=0L
+    @Volatile private var acquiredFrames=0L
+    @Volatile private var earlyFrames=0L
+    @Volatile private var emptyFrames=0L
+    @Volatile private var acquisitionErrors=0L
+    fun readerStats()="eventos=$readerEvents adquiridos=$acquiredFrames antes_prazo=$earlyFrames nulos=$emptyFrames erros=$acquisitionErrors fechado=$closed"
     @Volatile var lastDiagnostic="Nenhuma captura solicitada"
         private set
     private val cb=object:MediaProjection.Callback(){
-        override fun onStop(){closeInternal(false);onStopped()}
-        override fun onCapturedContentResize(w:Int,h:Int){if(w>0 && h>0 && (w!=width || h!=height) && !closed)resize(w,h)}
+        override fun onStop(){trace.add("projection.onStop | "+readerStats());closeInternal(false);onStopped()}
+        override fun onCapturedContentResize(w:Int,h:Int){trace.add("projection.resize_callback ${w}x${h} anterior=${width}x${height}");if(w>0 && h>0 && (w!=width || h!=height) && !closed)resize(w,h)}
     }
     init{
         projection.registerCallback(cb,worker)
@@ -45,14 +52,23 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val onSto
             reader=makeReader(width,height)
             display=projection.createVirtualDisplay("Pool vision",width,height,density,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,reader!!.surface,null,worker)
             check(display!=null)
-        }catch(e:Exception){closeInternal(true);throw e}
+            trace.add("projection.inicializada reader=${width}x${height} RGBA_8888 buffers=2")
+        }catch(e:Exception){trace.add("projection.init_exception ${e.javaClass.simpleName}: ${e.message}");closeInternal(true);throw e}
     }
     private fun makeReader(w:Int,h:Int)=ImageReader.newInstance(w,h,PixelFormat.RGBA_8888,2).apply{
         setOnImageAvailableListener({r->
-            val img=runCatching{r.acquireLatestImage()}.getOrNull()?:return@setOnImageAvailableListener
+            readerEvents++
+            val img=runCatching{r.acquireLatestImage()}.onFailure{
+                acquisitionErrors++
+                if(acquisitionErrors<=3||acquisitionErrors%30==0L)trace.add("reader.acquire_exception ${it.javaClass.simpleName}: ${it.message}")
+            }.getOrNull()
+            if(img==null){emptyFrames++;return@setOnImageAvailableListener}
+            acquiredFrames++
             try{
                 val callback=request
+                if(callback!=null && android.os.SystemClock.elapsedRealtime()<readyAt)earlyFrames++
                 if(callback!=null && android.os.SystemClock.elapsedRealtime()>=readyAt){
+                    trace.add("reader.frame_aceito req=$requests ${img.width}x${img.height} | "+readerStats())
                     request=null
                     val onCopied=copied;copied=null
                     var stage="leitura_rgba"
@@ -75,6 +91,7 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val onSto
                     for(i in pixels.indices step 31){val c=pixels[i];val hi=max((c ushr 16) and 255,max((c ushr 8) and 255,c and 255));if(hi<16)dark++;sum+=hi;total++}
                     details+=" | escuros=${dark*100/max(1,total)}% | brilho_medio=${sum/max(1,total)}"
                     val readMs=android.os.SystemClock.elapsedRealtime()-started
+                    trace.add("reader.copia_concluida req=$requests frame=${sw}x${sh} tempo=${readMs}ms")
                     onCopied?.invoke()
                     val visionStart=android.os.SystemClock.elapsedRealtime()
                     stage="detector"
@@ -93,9 +110,11 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val onSto
                     val result=tracked?.copy(aimAngle=aim,aimMillis=(System.nanoTime()-aimStart)/1_000_000.0)
                     val visionMs=android.os.SystemClock.elapsedRealtime()-visionStart
                     lastDiagnostic="$details | etapa=$stage | resultado=${if(result==null) "sem_mesa" else "ok"} | modo_pipeline=sincrono | cache_mesa=desativado | tempo_leitura=${readMs}ms | tempo_visao=${visionMs}ms | tempo=${readMs+visionMs}ms"
+                    trace.add("reader.resultado req=$requests etapa=$stage mesa=${result!=null} bolas=${result?.balls?.size?:0} tempo=${visionMs}ms")
                     if(!closed)callback(result,sw,sh)
                     }catch(e:Exception){
                         lastDiagnostic="$details | etapa=$stage | excecao=${e.javaClass.simpleName}: ${e.message.orEmpty()} | local=${e.stackTrace.firstOrNull()}"
+                        trace.add("reader.process_exception req=$requests etapa=$stage ${e.javaClass.simpleName}: ${e.message}")
                         callback(null,sw,sh)
                     }
                 }
@@ -103,21 +122,28 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val onSto
         },worker)
     }
     private fun resize(w:Int,h:Int){
+        trace.add("reader.resize iniciando ${w}x${h} | "+readerStats())
         val old=reader
         val next=makeReader(w,h)
         display?.resize(w,h,density);display?.surface=next.surface
         reader=next;width=w;height=h;old?.close()
+        trace.add("reader.resize concluido; reader antigo fechado")
     }
     fun scan(onCopied:()->Unit={},callback:(ScreenTable?,Int,Int)->Unit){
-        worker.post{
-            if(closed){lastDiagnostic="Captura encerrada";callback(null,0,0);return@post}
+        trace.add("reader.scan solicitacao enviada")
+        val posted=worker.post{
+            if(closed){trace.add("reader.scan recusado: fechado");lastDiagnostic="Captura encerrada";callback(null,0,0);return@post}
+            requests++
+            trace.add("reader.scan req=$requests pendente_anterior=${request!=null} | "+readerStats())
             lastDiagnostic="Aguardando frame";request=callback;copied=onCopied;readyAt=android.os.SystemClock.elapsedRealtime()+320
-            worker.postDelayed({if(request===callback){request=null;copied=null;lastDiagnostic="Timeout: nenhum frame disponível após solicitação";callback(null,0,0)}},2500)
+            worker.postDelayed({if(request===callback){trace.add("reader.timeout req=$requests | "+readerStats());request=null;copied=null;lastDiagnostic="Timeout: nenhum frame disponível após solicitação";callback(null,0,0)}},2500)
         }
+        if(!posted)trace.add("reader.scan falha: Handler.post=false")
     }
     fun close(){worker.post{closeInternal(true)}}
     private fun closeInternal(stop:Boolean){
         if(closed)return
+        trace.add("reader.closeInternal stop=$stop | "+readerStats())
         closed=true;request=null;copied=null;display?.release();reader?.close();projection.unregisterCallback(cb)
         if(stop)projection.stop()
         thread.quitSafely()

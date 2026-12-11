@@ -57,6 +57,11 @@ class AimOverlayService: Service() {
     private var whiteMissed=0
     private var tableDisplayKey:String?=null
     private var resetReason="Inicialização"
+    private val detectTrace=DetectTrace()
+    private var completedScans=0
+    private var validScans=0
+    private var lastSkip=""
+    private fun traceState()="modo=$mode mesa=${table!=null} calibracao=${tableDisplayKey?:"ausente"} bolas=${balls.size} analises=$scanCount continuous=$continuous scanning=$scanning busy=$busy captura=${capture!=null}"
     private fun displayKey():String {
         val m=android.util.DisplayMetrics()
         @Suppress("DEPRECATION") val d=wm.defaultDisplay
@@ -65,13 +70,15 @@ class AimOverlayService: Service() {
         return "${m.widthPixels}x${m.heightPixels}/$rotation"
     }
     private fun diagnostic():String=buildString{
-        appendLine("Pool Aim Pro 1.4.3 — Diagnóstico")
+        appendLine("Pool Aim Pro 1.4.4 — Diagnóstico")
         appendLine("Pacote: "+packageName)
         appendLine("Android: "+Build.VERSION.RELEASE+" / API "+Build.VERSION.SDK_INT)
         appendLine("Dispositivo: "+Build.MODEL)
         appendLine("Captura ativa: "+(capture!=null))
         appendLine("Sobreposição autorizada: "+Settings.canDrawOverlays(this@AimOverlayService))
         appendLine("Análises: "+scanCount)
+        appendLine("Callbacks recebidos: $completedScans | Mesas válidas: $validScans")
+        appendLine("ImageReader: "+(capture?.readerStats()?:"indisponível"))
         appendLine("Última análise: "+lastScanSummary)
         appendLine("Pipeline: "+(capture?.lastDiagnostic?:"captura indisponível"))
         appendLine("Estado: "+status.text)
@@ -89,13 +96,25 @@ class AimOverlayService: Service() {
         appendLine("tempo_fisica="+physicsMs+"ms | tempo_render="+String.format(java.util.Locale.ROOT,"%.2f",renderMs)+"ms")
         appendLine("Origem do ângulo: "+angleSource)
         appendLine("Ângulo do modelo: "+if(angleSource=="não confirmado")"N/D" else String.format(java.util.Locale.ROOT,"%.2f",angle))
+        appendLine("Rastreamento Detectar:")
+        appendLine(detectTrace.snapshot())
     }.trimEnd()
     private val repeatScan=object:Runnable {
-        override fun run(){if(continuous && !stopped){if(!scanning && !busy)scan();handler.postDelayed(this,750)}}
+        override fun run(){
+            if(continuous && !stopped){
+                if(!scanning && !busy){lastSkip="";scan()}
+                else {
+                    val reason="scanning=$scanning busy=$busy"
+                    if(reason!=lastSkip){lastSkip=reason;detectTrace.add("loop.tick bloqueado $reason")}
+                }
+                handler.postDelayed(this,750)
+            }else detectTrace.add("loop.tick encerrado continuous=$continuous stopped=$stopped")
+        }
     }
     override fun onBind(intent:Intent?) = null
     override fun onStartCommand(intent:Intent?, flags:Int,startId:Int):Int {
         if(intent?.action=="STOP"){stopSelf();return START_NOT_STICKY}
+        detectTrace.add("service.onStartCommand action=${intent?.action} existente=${::board.isInitialized}")
         val vision=intent?.action=="VISION"
         val existing=::board.isInitialized
         if(existing && !vision)return START_NOT_STICKY
@@ -111,7 +130,7 @@ class AimOverlayService: Service() {
         if(vision){
             val data=if(Build.VERSION.SDK_INT>=33)intent?.getParcelableExtra("projection",Intent::class.java) else @Suppress("DEPRECATION") intent?.getParcelableExtra<Intent>("projection")
             if(data!=null && capture==null){
-                capture=runCatching{ScreenCapture(this,intent!!.getIntExtra("code",-1),data){handler.post{if(!stopped){continuous=false;capture=null;if(::status.isInitialized)status.text="Captura encerrada pelo Android."}}}}.getOrNull()
+                capture=runCatching{ScreenCapture(this,intent!!.getIntExtra("code",-1),data,detectTrace){handler.post{if(!stopped){detectTrace.add("service.projection_stop: loop desativado | "+traceState());continuous=false;capture=null;if(::status.isInitialized)status.text="Captura encerrada pelo Android."}}}}.getOrNull()
             }
         }
         if(existing){status.text=if(capture!=null)"Visão pronta. Toque em Detectar." else "Captura indisponível.";return START_NOT_STICKY}
@@ -132,7 +151,7 @@ class AimOverlayService: Service() {
     private fun createPanel(){
         panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(9),dp(8),dp(9),dp(8));background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(14).toFloat();setColor(0xF0182521.toInt())}}
         status=TextView(this).apply{setTextColor(Color.WHITE);textSize=11f;text=if(capture!=null)"Abra a mesa e toque Detectar." else "Abra a mesa; marque os 2 cantos."}
-        val title=TextView(this).apply{text="POOL AIM PRO  •  1.4.3";textSize=14f;setTextColor(0xFF86EFAC.toInt());setPadding(dp(4),dp(2),dp(4),dp(6))}
+        val title=TextView(this).apply{text="POOL AIM PRO  •  1.4.4";textSize=14f;setTextColor(0xFF86EFAC.toInt());setPadding(dp(4),dp(2),dp(4),dp(6))}
         val expanded=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         val bubble=TextView(this).apply{text="P";gravity=Gravity.CENTER;textSize=24f;setTextColor(Color.WHITE);background=android.graphics.drawable.GradientDrawable().apply{shape=android.graphics.drawable.GradientDrawable.OVAL;setColor(0xFF235B47.toInt())};visibility=View.GONE;contentDescription="Expandir painel com dois toques"}
         fun minimize(value:Boolean){expanded.visibility=if(value)View.GONE else View.VISIBLE;bubble.visibility=if(value)View.VISIBLE else View.GONE;panel.setPadding(if(value)0 else dp(9),if(value)0 else dp(8),if(value)0 else dp(9),if(value)0 else dp(8));panel.background=if(value)null else android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(14).toFloat();setColor(0xF0182521.toInt())}}
@@ -141,7 +160,7 @@ class AimOverlayService: Service() {
         val extra=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;visibility=View.GONE}
         modeButton=button("Jogar"){setEditing(!editing)}
         row.addView(modeButton)
-        row.addView(button("Detectar"){if(capture!=null&&!continuous){continuous=true;handler.removeCallbacks(repeatScan);handler.post(repeatScan)}else scan()})
+        row.addView(button("Detectar"){onDetectClicked()})
         row.addView(button("Menu"){extra.visibility=if(extra.visibility==View.VISIBLE) View.GONE else View.VISIBLE})
         row.addView(button("Fechar"){stopSelf()})
         expanded.addView(row)
@@ -192,10 +211,24 @@ class AimOverlayService: Service() {
         }
         title.setOnTouchListener(drag);bubble.setOnTouchListener(drag)
     }
+    private fun onDetectClicked(){
+        detectTrace.add("botao_detectar: iniciando | "+traceState())
+        if(capture!=null&&!continuous){
+            detectTrace.add("botao_detectar: ativar loop e postar repeatScan")
+            continuous=true
+            handler.removeCallbacks(repeatScan)
+            handler.post(repeatScan)
+        }else {
+            detectTrace.add("botao_detectar: chamar scan()")
+            scan()
+        }
+        detectTrace.add("botao_detectar: handler retornou | "+traceState())
+    }
     private fun values(){status.text="Força "+(power*100).roundToInt()+"% | efeito "+(spin*100).roundToInt()+"%"}
-    private fun setMode(next:String,hint:String){if(busy||scanning)return;continuous=false;handler.removeCallbacks(repeatScan);mode=next;setEditing(true);status.text=hint}
-    private fun resetTable(reason:String="Solicitação manual"){whiteSource="perdida";whiteMissed=0;angleSource="não confirmado";resetReason=reason;tableDisplayKey=null;lastReport=null;first=null;table=null;balls=emptyList();kinds=emptyMap();lastVision=null;changed();setMode("calibrate","Marque os 2 cantos opostos do campo.")}
+    private fun setMode(next:String,hint:String){detectTrace.add("setMode($next) solicitado | "+traceState());if(busy||scanning)return;continuous=false;handler.removeCallbacks(repeatScan);mode=next;setEditing(true);status.text=hint}
+    private fun resetTable(reason:String="Solicitação manual"){detectTrace.add("resetTable: motivo=$reason | "+traceState());whiteSource="perdida";whiteMissed=0;angleSource="não confirmado";resetReason=reason;tableDisplayKey=null;lastReport=null;first=null;table=null;balls=emptyList();kinds=emptyMap();lastVision=null;changed();setMode("calibrate","Marque os 2 cantos opostos do campo.")}
     private fun setEditing(value:Boolean){
+        detectTrace.add("setEditing($value) | "+traceState())
         editing=value
         params.flags=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or (if(value) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
         wm.updateViewLayout(board,params)
@@ -238,18 +271,23 @@ class AimOverlayService: Service() {
         }
     }
     private fun scan(){
-        val session=capture?:run{status.text="Ative visão automática no aplicativo.";return}
-        if(scanning || busy)return
+        val session=capture?:run{detectTrace.add("scan recusado: captura indisponível");status.text="Ative visão automática no aplicativo.";return}
+        if(scanning || busy){detectTrace.add("scan recusado | "+traceState());return}
         scanning=true
         lastReport=null
         scanCount++
+        detectTrace.add("scan.inicio | "+traceState())
+        detectTrace.add("scan: limpa rotas e previsão (comportamento existente)")
         generation++;aimedRoute=null;aimDetected=false;routes=emptyList();prediction=null;angleSource="não confirmado"
         setEditing(false)
         board.visibility=View.INVISIBLE
         panel.visibility=View.INVISIBLE
-        session.scan(onCopied={handler.post{if(!stopped){board.visibility=View.VISIBLE;panel.visibility=View.VISIBLE}}}){result,w,h->handler.post{
+        detectTrace.add("scan: overlay e painel ocultados")
+        session.scan(onCopied={handler.post{if(!stopped){detectTrace.add("scan.onCopied: restaurando visibilidade");board.visibility=View.VISIBLE;panel.visibility=View.VISIBLE}}}){result,w,h->handler.post{
             if(stopped)return@post
             scanning=false;board.visibility=View.VISIBLE;panel.visibility=View.VISIBLE
+            completedScans++
+            detectTrace.add("scan.callback UI frame=${w}x${h} mesa=${result!=null} | "+traceState())
             if(result==null || w<=0 || h<=0){
                 whiteSource="perdida";whiteMissed=0;lastScanSummary="Análise sem resultado; frame ${w}x${h}";lastVision=null;prediction=null;board.invalidate();status.text=if(session.lastDiagnostic.contains("excecao="))"Erro interno; copie o diagnóstico." else "Sem resultado; copie o diagnóstico.";return@post
             }
@@ -259,7 +297,9 @@ class AimOverlayService: Service() {
             fun x(p:Int)=p.toFloat()/w*metrics.widthPixels-loc[0]
             fun y(p:Int)=p.toFloat()/h*metrics.heightPixels-loc[1]
             table=RectF(x(result.left),y(result.top),x(result.right),y(result.bottom));tableDisplayKey=displayKey();first=null;mode="cue"
+            validScans++
             val white=result.balls.filter{it.kind==BallKind.WHITE}
+            detectTrace.add("scan.mesa_aplicada bolas=${result.balls.size} white=${white.size} | "+traceState())
             lastScanSummary="Frame ${w}x${h} | mesa=${result.right-result.left}x${result.bottom-result.top} | candidatos=${result.balls.size} | "+BallKind.values().joinToString { k->"$k=${result.balls.count{it.kind==k}}" }+" | "+result.diagnostics
             whiteSource=result.whiteSource;whiteMissed=result.whiteMissed
             if(white.size!=1){
@@ -271,6 +311,7 @@ class AimOverlayService: Service() {
                 return@post
             }
             mode="aim"
+            detectTrace.add("scan: modo aim aplicado")
             val ordered=white+result.balls.filter{it.kind!=BallKind.WHITE}
             balls=ordered.mapIndexed{i,b->Ball(i,PoolPhysics.clamp(Vec(b.x*PoolPhysics.WIDTH,b.y*PoolPhysics.HEIGHT)))}
             kinds=ordered.mapIndexed{i,b->i to b.kind}.toMap()
@@ -322,7 +363,7 @@ class AimOverlayService: Service() {
         override fun performClick():Boolean{super.performClick();return true}
         override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){
             super.onSizeChanged(w,h,oldw,oldh)
-            if(oldw>0 && oldh>0 && (w!=oldw || h!=oldh) && ::modeButton.isInitialized){handler.post{if(!stopped&&!scanning&&tableDisplayKey!=null&&tableDisplayKey!=displayKey())resetTable("Mudança real de resolução/orientação")}}
+            if(oldw>0 && oldh>0 && (w!=oldw || h!=oldh) && ::modeButton.isInitialized){detectTrace.add("board.onSizeChanged ${oldw}x${oldh}->${w}x${h}");handler.post{if(!stopped&&!scanning&&tableDisplayKey!=null&&tableDisplayKey!=displayKey()){detectTrace.add("board: reset por displayKey diferente anterior=$tableDisplayKey atual="+displayKey());resetTable("Mudança real de resolução/orientação")}}}
         }
         override fun onDraw(c:Canvas){
             val started=SystemClock.elapsedRealtimeNanos()
@@ -365,6 +406,7 @@ class AimOverlayService: Service() {
         }
     }
     override fun onDestroy(){
+        detectTrace.add("service.onDestroy | "+traceState())
         stopped=true;generation++;continuous=false;capture?.close();executor.shutdownNow();handler.removeCallbacksAndMessages(null)
         if(::panel.isInitialized)runCatching{wm.removeView(panel)}
         if(::board.isInitialized)runCatching{wm.removeView(board)}

@@ -58,3 +58,6 @@ Calibração HSV por K-means circular e seleção geométrica; controles runtime
 
 ## 1.2.1
 Permite escolher captura de uma janela de aplicativo no Android compatível. Para diagnóstico, Mostrar desenho desliga apenas a renderização; Capturar debug limpo desliga desenho, minimiza menu e habilita debug. Exportar Debug congela as próximas gravações até reativar Debug. O PNG de bolas anota W (percentual de branco estrito), N (percentual claro neutro) e R (raio) dos candidatos claros. Não infere a posição da branca quando está encoberta. Captura de janela requer validação de alinhamento em tela cheia.
+
+## 1.2.2 — diagnóstico copiável
+Botões Diagnóstico e Copiar no painel e na tela principal. Relatório textual local inclui versão, dispositivo, API, permissão, estado de captura, dimensões, strides, contadores, latência, FPS médio, resultado da visão, calibração e eventos recentes. Não inclui imagens nem identificadores de conta. O Android define se oferece captura de aplicativo ou tela inteira; não é obrigatório selecionar aplicativo individual. A classificação e a previsão permanecem inalteradas até obter evidências reproduzíveis. Menu com rolagem para telas horizontais.

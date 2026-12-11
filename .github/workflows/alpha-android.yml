@@ -51,7 +51,7 @@ jobs:
           g++ -std=c++17 -Iapp/src/main/cpp -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" tests/json_test.cpp app/src/main/cpp/jni_bridge.cpp app/src/main/cpp/physics.cpp app/src/main/cpp/render_imgui.cpp -o /tmp/alpha-json-test
           /tmp/alpha-json-test | python3 -m json.tool > /dev/null
       - name: Build APK
-        run: gradle --no-daemon assembleDebug --stacktrace
+        run: gradle --no-daemon testDebugUnitTest assembleDebug --stacktrace
       - name: Verify packaged native libraries
         run: |
           python3 - <<'PY'
@@ -75,6 +75,6 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: AlphaPoolAssist-1.2.1-arm64-debug
+          name: AlphaPoolAssist-1.2.2-arm64-debug
           path: AlphaPoolAssist/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error

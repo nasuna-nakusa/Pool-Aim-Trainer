@@ -24,12 +24,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 
 class MainActivity:AppCompatActivity(){
+    private var displayedReport:String?=null
     private val permission=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){
-        if(Settings.canDrawOverlays(this)) requestCapture() else PoolState.status("Sobreposição não autorizada")
+        if(Settings.canDrawOverlays(this)) requestCapture() else {PoolState.status("Sobreposição não autorizada");Diagnostics.event("Sobreposição negada") }
     }
     private val capture=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){r->
         val data=r.data
-        if(r.resultCode!=Activity.RESULT_OK||data==null){PoolState.status("Captura cancelada");return@registerForActivityResult}
+        if(r.resultCode!=Activity.RESULT_OK||data==null){PoolState.status("Captura cancelada");Diagnostics.event("Captura cancelada pelo usuário");return@registerForActivityResult}
         try{
             ContextCompat.startForegroundService(this,Intent(this,VisionService::class.java).putExtra("result",r.resultCode).putExtra("data",data))
             startService(Intent(this,OverlayService::class.java))
@@ -38,24 +39,33 @@ class MainActivity:AppCompatActivity(){
     private val notifications=registerForActivityResult(ActivityResultContracts.RequestPermission()){startPermissionFlow()}
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
-        val layout=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(32,40,32,32)}
+        val layout=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(32,32,32,32)}
+        val page=ScrollView(this).apply{addView(layout)}
         val title=TextView(this).apply{text="AlphaPoolAssist";textSize=26f}
         val status=TextView(this).apply{textSize=16f;text=PoolState.status.value}
         layout.addView(title);layout.addView(status)
         fun button(label:String,action:()->Unit){layout.addView(Button(this).apply{text=label;setOnClickListener{action()}},ViewGroup.LayoutParams(-1,-2))}
-        button("Start"){
+        button("Iniciar captura"){
             if(Build.VERSION.SDK_INT>=33&&ContextCompat.checkSelfPermission(this,Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
             else startPermissionFlow()
         }
-        button("Stop"){stopSession()}
+        button("Encerrar captura"){stopSession()}
         button("Calibrar visão"){showVisionConfig()}
         button("Config"){
             val labels=arrayOf("Grupo aberto","Lisas","Listradas","Bola 8")
             AlertDialog.Builder(this).setTitle("Grupo de treino").setSingleChoiceItems(labels,PoolState.options.value.group){d,n->PoolState.config{it.copy(group=n)};d.dismiss()}.setNegativeButton("Cancelar",null).show()
         }
-        setContentView(layout)
+        button("Diagnóstico"){
+            val report=Diagnostics.report(this);displayedReport=report
+            val body=TextView(this).apply{text=report;setTextIsSelectable(true);textSize=12f;setPadding(20,16,20,16)}
+            val scroll=ScrollView(this).apply{addView(body)}
+            AlertDialog.Builder(this).setTitle("Diagnóstico Alpha").setView(scroll).setPositiveButton("Fechar",null).setNeutralButton("Copiar"){_,_->copyReport(report)}.show()
+        }
+        button("Copiar diagnóstico"){copyReport(displayedReport?:Diagnostics.report(this))}
+        setContentView(page)
         lifecycleScope.launch{PoolState.status.collect{status.text=it}}
     }
+    private fun copyReport(report:String){Toast.makeText(this,if(Diagnostics.copy(this,report))"Diagnóstico copiado" else "Não foi possível copiar",Toast.LENGTH_SHORT).show()}
     override fun onStart(){super.onStart();PoolState.configurationVisible=true}
     override fun onStop(){PoolState.configurationVisible=false;super.onStop()}
     private fun showVisionConfig(){

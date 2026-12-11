@@ -33,7 +33,7 @@ class OverlayService:Service(){
             wm.addView(view,full);createPanel();handler.post(tick)
             scope.launch{PoolState.frame.collect{view.snapshot=it}}
             scope.launch{PoolState.options.collect{view.options=it}}
-        }catch(e:Exception){PoolState.status("Falha no overlay: ${e.javaClass.simpleName}");stopSelf()}
+        }catch(e:Exception){Diagnostics.error("Criar sobreposição",e);PoolState.status("Falha no overlay: ${e.javaClass.simpleName}");stopSelf()}
         return START_NOT_STICKY
     }
     private fun createPanel(){
@@ -43,12 +43,34 @@ class OverlayService:Service(){
         p.addView(info)
         scope.launch{PoolState.status.collect{info.text=it}}
         val menu=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;visibility=View.GONE}
-        val open=Button(this).apply{text="Menu";setOnClickListener{menu.visibility=if(menu.visibility==View.VISIBLE)View.GONE else View.VISIBLE}}
-        p.addView(open);p.addView(menu)
+        val open=Button(this).apply{text="Menu";textSize=12f}
+        p.addView(open)
+        val diagRow=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+        val diagText=TextView(this).apply{textSize=11f;setTextColor(Color.WHITE);setTextIsSelectable(false);setPadding(6,6,6,6)}
+        val diagBox=ScrollView(this).apply{visibility=View.GONE;addView(diagText)}
+        val menuBox=ScrollView(this).apply{visibility=View.GONE;addView(menu)}
+        var cachedReport:String?=null
+        fun compactButton(label:String,action:()->Unit)=Button(this).apply{text=label;textSize=11f;isAllCaps=false;minWidth=0;minimumWidth=0;setPadding(6,4,6,4);setOnClickListener{action()}}
+        diagRow.addView(compactButton("Diagnóstico"){
+            if(diagBox.visibility==View.VISIBLE){diagBox.visibility=View.GONE}else{
+                cachedReport=Diagnostics.report(this@OverlayService);diagText.text=cachedReport
+                menuBox.visibility=View.GONE;diagBox.visibility=View.VISIBLE
+            }
+        },LinearLayout.LayoutParams(0,-2,1f))
+        diagRow.addView(compactButton("Copiar"){
+            val report=cachedReport?:Diagnostics.report(this@OverlayService)
+            Toast.makeText(this@OverlayService,if(Diagnostics.copy(this@OverlayService,report))"Diagnóstico copiado" else "Falha ao copiar; use a tela principal",Toast.LENGTH_SHORT).show()
+        },LinearLayout.LayoutParams(0,-2,1f))
+        p.addView(diagRow)
+        val maxPanelHeight=(resources.displayMetrics.heightPixels*.44).toInt().coerceAtLeast(120)
+        p.addView(diagBox,LinearLayout.LayoutParams(-1,maxPanelHeight))
+        p.addView(menuBox,LinearLayout.LayoutParams(-1,maxPanelHeight))
+        menu.visibility=View.VISIBLE
+        open.setOnClickListener{diagBox.visibility=View.GONE;menuBox.visibility=if(menuBox.visibility==View.VISIBLE)View.GONE else View.VISIBLE}
         val dp=(48*resources.displayMetrics.density).roundToInt()
         val bubble=TextView(this).apply{text="A";gravity=Gravity.CENTER;textSize=18f;setTextColor(Color.WHITE);background=android.graphics.drawable.GradientDrawable().apply{shape=android.graphics.drawable.GradientDrawable.OVAL;setColor(0xff235b47.toInt())};visibility=View.GONE}
         p.addView(bubble,LinearLayout.LayoutParams(dp,dp))
-        fun minimize(value:Boolean){p.setBackgroundColor(if(value)Color.TRANSPARENT else 0xEE182A25.toInt());header.visibility=if(value)View.GONE else View.VISIBLE;info.visibility=header.visibility;open.visibility=header.visibility;menu.visibility=View.GONE;bubble.visibility=if(value)View.VISIBLE else View.GONE;p.setPadding(if(value)0 else 12,if(value)0 else 8,if(value)0 else 12,if(value)0 else 8)}
+        fun minimize(value:Boolean){p.setBackgroundColor(if(value)Color.TRANSPARENT else 0xEE182A25.toInt());header.visibility=if(value)View.GONE else View.VISIBLE;info.visibility=header.visibility;open.visibility=header.visibility;diagRow.visibility=header.visibility;diagBox.visibility=View.GONE;menuBox.visibility=View.GONE;bubble.visibility=if(value)View.VISIBLE else View.GONE;p.setPadding(if(value)0 else 12,if(value)0 else 8,if(value)0 else 12,if(value)0 else 8)}
         bubble.setOnClickListener{minimize(false)}
         menu.addView(Button(this).apply{text="Minimizar";setOnClickListener{minimize(true)}})
         menu.addView(Button(this).apply{text="Calibrar";setOnClickListener{minimize(true);PoolState.status("Calibração solicitada");handler.postDelayed({NativeBridge.nativeRequestCalibration()},350)}})

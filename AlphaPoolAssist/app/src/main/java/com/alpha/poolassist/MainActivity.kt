@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
-import android.media.projection.MediaProjectionConfig
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -89,7 +88,7 @@ class MainActivity:AppCompatActivity(){
     }
     private fun requestCapture(){
         val manager=getSystemService(MediaProjectionManager::class.java)
-        val intent=if(Build.VERSION.SDK_INT>=34)manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())else manager.createScreenCaptureIntent()
+        val intent=manager.createScreenCaptureIntent()
         capture.launch(intent)
     }
     private fun stopSession(){stopService(Intent(this,VisionService::class.java));stopService(Intent(this,OverlayService::class.java));PoolState.publish(null);PoolState.status("Parado")}

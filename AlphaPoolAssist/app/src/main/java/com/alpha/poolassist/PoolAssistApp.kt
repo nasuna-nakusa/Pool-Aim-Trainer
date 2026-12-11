@@ -22,10 +22,11 @@ object NativeBridge {
     external fun nativePlanShot(): String
     external fun nativeRenderOverlay(): String
 }
-data class Options(val aim:Boolean=true,val ricochet:Boolean=true,val rank:Boolean=true,val ghost:Boolean=true,val group:Int=0,val confidence:Boolean=false,val debug:Boolean=false,val lineWidth:Float=3f,val aimColor:Int=android.graphics.Color.WHITE,val targetColor:Int=android.graphics.Color.GREEN,val contactColor:Int=android.graphics.Color.YELLOW,val bounceColor:Int=android.graphics.Color.CYAN)
+data class Options(val aim:Boolean=true,val ricochet:Boolean=true,val rank:Boolean=true,val ghost:Boolean=true,val group:Int=0,val confidence:Boolean=false,val debug:Boolean=false,val drawing:Boolean=true,val lineWidth:Float=3f,val aimColor:Int=android.graphics.Color.WHITE,val targetColor:Int=android.graphics.Color.GREEN,val contactColor:Int=android.graphics.Color.YELLOW,val bounceColor:Int=android.graphics.Color.CYAN)
 data class Snapshot(val scene:JSONObject,val plan:JSONArray)
 object PoolState {
     @Volatile var configurationVisible=false
+    @Volatile var debugFrozen=false
     private val _options=MutableStateFlow(Options())
     val options=_options.asStateFlow()
     private val _frame=MutableStateFlow<Snapshot?>(null)

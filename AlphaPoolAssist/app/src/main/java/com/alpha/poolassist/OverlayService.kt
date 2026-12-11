@@ -52,7 +52,7 @@ class OverlayService:Service(){
         bubble.setOnClickListener{minimize(false)}
         menu.addView(Button(this).apply{text="Minimizar";setOnClickListener{minimize(true)}})
         menu.addView(Button(this).apply{text="Calibrar";setOnClickListener{minimize(true);PoolState.status("Calibração solicitada");handler.postDelayed({NativeBridge.nativeRequestCalibration()},350)}})
-        menu.addView(Button(this).apply{text="Exportar Debug";setOnClickListener{if(!CalibrationStore.share(this@OverlayService))Toast.makeText(this@OverlayService,"Ative Debug e aguarde um frame",Toast.LENGTH_SHORT).show()}})
+        menu.addView(Button(this).apply{text="Exportar Debug";setOnClickListener{PoolState.debugFrozen=true;if(!CalibrationStore.share(this@OverlayService))Toast.makeText(this@OverlayService,"Ative Debug e aguarde um frame",Toast.LENGTH_SHORT).show()}})
         p.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->val xy=IntArray(2);p.getLocationOnScreen(xy);NativeBridge.nativeSetIgnoredRegion(xy[0],xy[1],p.width,p.height)}
         fun toggle(label:String,initial:Boolean,change:(Boolean)->Unit){menu.addView(CheckBox(this).apply{text=label;setTextColor(Color.WHITE);isChecked=initial;setOnCheckedChangeListener{_,checked->change(checked)}})}
         val o=PoolState.options.value
@@ -61,7 +61,9 @@ class OverlayService:Service(){
         toggle("Ball Rank",o.rank){v->PoolState.config{it.copy(rank=v)}}
         toggle("Ghost Ball",o.ghost){v->PoolState.config{it.copy(ghost=v)}}
         toggle("Confiança",o.confidence){v->PoolState.config{it.copy(confidence=v)}}
-        toggle("Debug",o.debug){v->PoolState.config{it.copy(debug=v)}}
+        toggle("Debug",o.debug){v->PoolState.debugFrozen=false;PoolState.config{it.copy(debug=v)}}
+        toggle("Mostrar desenho",o.drawing){v->PoolState.config{it.copy(drawing=v)}}
+        menu.addView(Button(this).apply{text="Capturar debug limpo";setOnClickListener{PoolState.debugFrozen=false;PoolState.config{it.copy(drawing=false,debug=true)};minimize(true);PoolState.status("Captura limpa: abra o menu para exportar")}})
         menu.addView(SeekBar(this).apply{max=7;progress=(o.lineWidth-1).toInt();setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{override fun onStartTrackingTouch(s:SeekBar){};override fun onStopTrackingTouch(s:SeekBar){};override fun onProgressChanged(s:SeekBar,p:Int,fromUser:Boolean){PoolState.config{it.copy(lineWidth=p+1f)}}})})
         menu.addView(Button(this).apply{text="Alternar cores";setOnClickListener{PoolState.config{if(it.aimColor==Color.WHITE)it.copy(aimColor=Color.CYAN,targetColor=Color.MAGENTA,contactColor=Color.WHITE,bounceColor=Color.YELLOW)else it.copy(aimColor=Color.WHITE,targetColor=Color.GREEN,contactColor=Color.YELLOW,bounceColor=Color.CYAN)}}})
         menu.addView(Button(this).apply{text="Stop";setOnClickListener{stopService(Intent(this@OverlayService,VisionService::class.java));stopSelf()}})
@@ -82,6 +84,7 @@ class OverlayService:Service(){
         private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
         override fun onDraw(canvas:Canvas){
             super.onDraw(canvas)
+            if(!options.drawing)return
             val f=snapshot?:return
             val s=f.scene
             val fw=s.optInt("w");val fh=s.optInt("h")

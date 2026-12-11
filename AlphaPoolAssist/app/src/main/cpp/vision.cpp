@@ -60,6 +60,20 @@ FrameResult processFrame(const uint8_t*rgba,int w,int h,int stride){std::lock_gu
         o<<"]}";observations=o.str();
     }
     for(auto c:circles){bool accepted=std::any_of(f.balls.begin(),f.balls.end(),[&](auto b){return distance({c[0],c[1]},b.p())<b.r*.7;});if(!accepted&&f.rejected.size()<100)f.rejected.push_back({c[0],c[1]});}
-    if(debug){debugImages[3]=top.clone();debugImages[4]=top.clone();for(auto c:circles)cv::circle(debugImages[3],{cvRound(c[0]),cvRound(c[1])},cvRound(c[2]),{0,0,255},1);for(auto b:f.balls){cv::Point p(cvRound(b.x),cvRound(b.y));cv::circle(debugImages[3],p,cvRound(b.r),{0,255,0},2);cv::putText(debugImages[3],std::to_string(b.id)+" "+std::to_string(int(b.confidence*100))+"%",p+cv::Point(8,-8),cv::FONT_HERSHEY_SIMPLEX,.35,{255,255,255},1);}for(auto p:f.pockets)cv::circle(debugImages[4],{cvRound(p.center.x),cvRound(p.center.y)},cvRound(p.radius),{0,255,255},2);}
+    if(debug){debugImages[3]=top.clone();debugImages[4]=top.clone();for(auto c:circles){
+        cv::Point p(cvRound(c[0]),cvRound(c[1]));
+        cv::circle(debugImages[3],p,cvRound(c[2]),{0,0,255},1);
+        int total=0,white=0,neutral=0;
+        for(int y=std::max(0,int(c[1]-c[2]));y<std::min(topHSV.rows,int(c[1]+c[2]+1));y++)for(int x=std::max(0,int(c[0]-c[2]));x<std::min(topHSV.cols,int(c[0]+c[2]+1));x++){
+            if(std::hypot(x-c[0],y-c[1])>c[2]*.84)continue;
+            auto z=topHSV.at<cv::Vec3b>(y,x);total++;
+            if(z[1]<cfg::white_s&&z[2]>cfg::white_v)white++;
+            if(z[1]<65&&z[2]>145)neutral++;
+        }
+        if(total&&neutral*2>total){
+            std::string label="W"+std::to_string(100*white/total)+" N"+std::to_string(100*neutral/total)+" R"+std::to_string(cvRound(c[2]));
+            cv::putText(debugImages[3],label,p+cv::Point(-12,18),cv::FONT_HERSHEY_SIMPLEX,.34,{255,255,255},1);
+        }
+    }for(auto b:f.balls){cv::Point p(cvRound(b.x),cvRound(b.y));cv::circle(debugImages[3],p,cvRound(b.r),{0,255,0},2);cv::putText(debugImages[3],std::to_string(b.id)+" "+std::to_string(int(b.confidence*100))+"%",p+cv::Point(8,-8),cv::FONT_HERSHEY_SIMPLEX,.35,{255,255,255},1);}for(auto p:f.pockets)cv::circle(debugImages[4],{cvRound(p.center.x),cvRound(p.center.y)},cvRound(p.radius),{0,255,255},2);}
     return f;}
 }

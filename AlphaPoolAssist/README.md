@@ -55,3 +55,6 @@ Segmentação independente para mesas verdes e azuis, com diagnóstico visível 
 
 ## 1.2.0 — módulos 14–20
 Calibração HSV por K-means circular e seleção geométrica; controles runtime persistidos; debug local com cinco PNGs e exportação manual; painel minimizável e região ignorada. A prévia usa o último frame Debug, não uma captura da tela de configuração. O detector não aprende automaticamente todas as cores de bolas: só registra observações visíveis, e parâmetros físicos fixos continuam separados. Caminho A: captura autorizada e sobreposição externa. Caminho B: não implementado. Não há injeção nem leitura de memória do jogo.
+
+## 1.2.1
+Permite escolher captura de uma janela de aplicativo no Android compatível. Para diagnóstico, Mostrar desenho desliga apenas a renderização; Capturar debug limpo desliga desenho, minimiza menu e habilita debug. Exportar Debug congela as próximas gravações até reativar Debug. O PNG de bolas anota W (percentual de branco estrito), N (percentual claro neutro) e R (raio) dos candidatos claros. Não infere a posição da branca quando está encoberta. Captura de janela requer validação de alinhamento em tela cheia.

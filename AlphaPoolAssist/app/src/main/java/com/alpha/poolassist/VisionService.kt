@@ -73,7 +73,7 @@ class VisionService:Service(){
                     dst.clear();for(y in 0 until ih)for(x in 0 until iw){val i=y*stride+x*plane.pixelStride;for(c in 0..3)dst.put(source.get(i+c))};dst.flip();stride=iw*4;dst
                 }
                 NativeBridge.nativeSetGroup(PoolState.options.value.group)
-                val debug=PoolState.options.value.debug&&now-lastDebug>=2000
+                val debug=PoolState.options.value.debug&&!PoolState.debugFrozen&&now-lastDebug>=2000
                 if(debug){lastDebug=now;NativeBridge.nativeRequestDebug()}
                 val scene=JSONObject(NativeBridge.nativeProcessFrame(frame,iw,ih,stride))
                 if(debug)CalibrationStore.saveDebug(this@VisionService)
@@ -90,7 +90,8 @@ class VisionService:Service(){
                         for(i in 0 until count)if(balls?.optJSONObject(i)?.optString("type")=="CUE")cue++
                         PoolState.status(when {
                             !scene.optBoolean("valid")->scene.optString("reason","mesa_nao_encontrada")
-                            cue!=1->"Mesa OK | bolas: $count | branca: $cue"
+                            cue==0->"Mesa OK | $count bolas | branca não confirmada"
+                            cue>1->"Mesa OK | $count bolas | branca ambígua ($cue)"
                             plan.length()==0->"Mesa OK | bolas: $count | sem plano"
                             else->"Mesa OK | bolas: $count | planos: ${plan.length()}"
                         })

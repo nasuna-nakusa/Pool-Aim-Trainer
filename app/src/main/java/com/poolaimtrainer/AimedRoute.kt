@@ -3,7 +3,8 @@ import kotlin.math.*
 
 data class AimHit(val target:Ball,val contact:Vec)
 data class PocketChoice(val id:Int,val ghost:Vec,val cut:Double,val difficulty:Double)
-data class AimedRoute(val cue:Vec,val hit:AimHit,val pocket:PocketChoice?,val aimDegrees:Double)
+data class RouteBlocker(val ball:Ball,val from:Vec,val segment:String)
+data class AimedRoute(val cue:Vec,val hit:AimHit,val pocket:PocketChoice?,val aimDegrees:Double,val blockers:List<RouteBlocker> = emptyList(),val bank:List<Vec> = emptyList(),val alternative:PocketChoice?=null,val blockerMillis:Double=0.0,val viable:Boolean=false)
 object AimedRoutePlanner {
     private const val R=PoolPhysics.R
     // Exact ray-circle intersection avoids missing a collision between discrete samples.
@@ -44,9 +45,22 @@ object AimedRoutePlanner {
         if(!angle.isFinite())return null
         val cue=balls.singleOrNull{it.id==0&&!it.sunk}?:return null
         val a=Math.toRadians(angle);val hit=hit(balls,Vec(cos(a),sin(a)),maxDistance)?:return null
-        val best=pocketChoices(balls,cue.p,hit.target).firstOrNull{choice->
-            balls.none{!it.sunk&&it.id!=0&&it.id!=hit.target.id&&(segmentDistance(it.p,cue.p,choice.ghost)<2*R||segmentDistance(it.p,hit.target.p,PoolPhysics.pockets[choice.id])<2*R)}
-        }
-        return AimedRoute(cue.p,hit,best,angle)
+        val choices=pocketChoices(balls,cue.p,hit.target)
+        val start=System.nanoTime()
+        fun segment(a:Vec,b:Vec,label:String)=balls.filter{!it.sunk&&it.id!=0&&it.id!=hit.target.id&&segmentDistance(it.p,a,b)<2*R-1e-6}.map{RouteBlocker(it,a,label)}
+        fun blocked(choice:PocketChoice)=segment(cue.p,choice.ghost,"aproximacao")+segment(hit.target.p,PoolPhysics.pockets[choice.id],"alvo_cacapa")
+        val ranked=choices.map{it to blocked(it)}
+        val best=ranked.firstOrNull{it.second.isEmpty()}?:ranked.firstOrNull()
+        val current=segment(cue.p,hit.contact,"mira")
+        val obstacles=(current+best?.second.orEmpty()).distinctBy{it.ball.id to it.segment}
+        val alternative=if(obstacles.any{it.segment=="alvo_cacapa"})ranked.firstOrNull{it.first.id!=best?.first?.id&&it.second.isEmpty()}?.first else null
+        val bank=if(best!=null&&obstacles.any{it.segment!="alvo_cacapa"}&&best.second.none{it.segment=="alvo_cacapa"}){
+            RoutePlanner.bankPoints(cue.p,best.first.ghost).sortedBy{(it-cue.p).length()}.firstOrNull{p->
+                segment(cue.p,p,"rebote").isEmpty()&&segment(p,best.first.ghost,"rebote").isEmpty()&&
+                segmentDistance(hit.target.p,cue.p,p)>=2*R&&
+                RoutePlanner.cutAngle(best.first.ghost-p,(PoolPhysics.pockets[best.first.id]-hit.target.p).unit())<=78
+            }?.let{listOf(cue.p,it,best.first.ghost)}.orEmpty()
+        }else emptyList()
+        return AimedRoute(cue.p,hit,best?.first,angle,obstacles,bank,alternative,(System.nanoTime()-start)/1_000_000.0,best!=null&&best.second.isEmpty())
     }
 }

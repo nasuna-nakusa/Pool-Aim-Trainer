@@ -84,7 +84,8 @@ class AimOverlayService: Service() {
         appendLine("Modo: "+mode)
         appendLine("Grupo: "+(group?.name?:"incerto"))
         appendLine("Rotas verificadas: "+routes.size)
-        appendLine("aim_detected=$aimDetected | target="+(aimedRoute?.hit?.target?.id?:"none")+" | tempo_aim="+String.format(java.util.Locale.ROOT,"%.2f",aimMs)+"ms | sem_cacapa="+(aimedRoute!=null&&aimedRoute?.pocket==null))
+        appendLine("aim_detected=$aimDetected | target="+(aimedRoute?.hit?.target?.id?:"none")+" | tempo_aim="+String.format(java.util.Locale.ROOT,"%.2f",aimMs)+"ms | sem_cacapa="+(aimedRoute!=null&&aimedRoute?.viable!=true))
+        appendLine("blockers="+(aimedRoute?.blockers?.distinctBy{it.ball.id}?.size?:0)+" | tempo_blockers="+String.format(java.util.Locale.ROOT,"%.3f",aimedRoute?.blockerMillis?:0.0)+"ms")
         appendLine("tempo_fisica="+physicsMs+"ms | tempo_render="+String.format(java.util.Locale.ROOT,"%.2f",renderMs)+"ms")
         appendLine("Origem do ângulo: "+angleSource)
         appendLine("Ângulo do modelo: "+if(angleSource=="não confirmado")"N/D" else String.format(java.util.Locale.ROOT,"%.2f",angle))
@@ -278,16 +279,18 @@ class AimOverlayService: Service() {
             val observed=result.aimAngle
             aimDetected=observed!=null&&whiteSource!="retida"
             aimedRoute=if(aimDetected&&observed!=null)AimedRoutePlanner.plan(balls,observed,600.0*PoolPhysics.WIDTH/(result.right-result.left))else null
-            aimMs=result.aimMillis+(System.nanoTime()-start)/1_000_000.0
+            aimMs=(result.aimMillis+(System.nanoTime()-start)/1_000_000.0-(aimedRoute?.blockerMillis?:0.0)).coerceAtLeast(0.0)
             val route=aimedRoute
             angleSource=if(aimDetected)"guia visual / alvo" else "não confirmado"
             if(observed!=null)angle=observed
             status.text=when{
                 !aimDetected->"aim_not_detected"
                 route==null->"Mira sem alvo"
-                route.pocket==null->"Alvo ${route.hit.target.id} | sem_cacapa"
-                else->"Alvo ${route.hit.target.id} | corte ${route.pocket.cut.roundToInt()}°"
+                route.blockers.isNotEmpty()->"Bloqueio: bola ${route.blockers.first().ball.id} | corte ${route.pocket?.cut?.roundToInt()?:0}°"
+                !route.viable->"Alvo ${route.hit.target.id} | sem_cacapa"
+                else->"Alvo ${route.hit.target.id} | Caminho limpo | corte ${route.pocket?.cut?.roundToInt()?:0}°"
             }
+            status.setTextColor(if(route?.blockers?.isNotEmpty()==true)0xFFFCA5A5.toInt() else if(route?.viable==true)0xFF86EFAC.toInt() else Color.WHITE)
             board.invalidate()
         }}
     }
@@ -337,6 +340,9 @@ class AimOverlayService: Service() {
                 paint.pathEffect=null;paint.color=0xFF4ADE80.toInt();paint.strokeWidth=dp(3).toFloat()
                 c.drawCircle(x(route.hit.target.p),y(route.hit.target.p),(PoolPhysics.R/PoolPhysics.WIDTH*t.width()).toFloat(),paint)
                 route.pocket?.let{p->val pocket=PoolPhysics.pockets[p.id];line(route.hit.contact,pocket,Color.YELLOW);line(route.hit.target.p,pocket,0xFF4ADE80.toInt())}
+                route.blockers.forEach{block->line(block.from,block.ball.p,Color.RED);paint.pathEffect=null;paint.color=Color.RED;paint.strokeWidth=dp(3).toFloat();c.drawCircle(x(block.ball.p),y(block.ball.p),(PoolPhysics.R/PoolPhysics.WIDTH*t.width()).toFloat(),paint)}
+                if(route.bank.size==3){paint.color=Color.YELLOW;paint.pathEffect=null;paint.strokeWidth=dp(3).toFloat();for(i in 0 until route.bank.lastIndex)c.drawLine(x(route.bank[i]),y(route.bank[i]),x(route.bank[i+1]),y(route.bank[i+1]),paint)}
+                route.alternative?.let{p->paint.color=0xFF4ADE80.toInt();paint.pathEffect=null;paint.strokeWidth=dp(3).toFloat();val pocket=PoolPhysics.pockets[p.id];c.drawLine(x(route.hit.target.p),y(route.hit.target.p),x(pocket),y(pocket),paint)}
                 paint.strokeWidth=dp(2).toFloat();paint.pathEffect=null
             }
             routes.getOrNull(routeIndex)?.let{route->

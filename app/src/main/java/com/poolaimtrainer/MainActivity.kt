@@ -1,6 +1,10 @@
 package com.poolaimtrainer
 
 import android.os.Bundle
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.compose.ui.platform.LocalContext
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
@@ -43,6 +47,7 @@ private fun PoolApp(){
     var prediction by remember { mutableStateOf(true) }
     var message by remember { mutableStateOf("Toque na mesa para mirar. Arraste uma bola para treinar outra posição.") }
     val scope=rememberCoroutineScope()
+    val context=LocalContext.current
     val forecast=remember(balls,angle,power,spin,running,busy,aim,prediction){
         if(!running && !busy && (aim || prediction)) PoolPhysics.predict(balls,angle,power,spin) else null
     }
@@ -68,6 +73,11 @@ private fun PoolApp(){
             Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
                 Text("POOL AIM PRO",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.primary)
                 Text("Treinador offline • Física 2D",style=MaterialTheme.typography.bodyMedium)
+                Button(onClick={
+                    if(!Settings.canDrawOverlays(context)) context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:"+context.packageName)))
+                    else context.startForegroundService(Intent(context, AimOverlayService::class.java))
+                },modifier=Modifier.fillMaxWidth()){Text("Ativar mira flutuante")}
+                Text("Autorize a sobreposição, volte e toque novamente. Depois abra o jogo manualmente.",style=MaterialTheme.typography.bodySmall)
                 val latestBalls by rememberUpdatedState(balls)
                 val locked by rememberUpdatedState(running || busy)
                 Canvas(Modifier.fillMaxWidth().aspectRatio(2.0f).pointerInput(Unit){
@@ -144,7 +154,7 @@ private fun PoolApp(){
                 }
                 OutlinedButton(onClick={balls=PoolPhysics.initial();angle=0.0;power=0.65;spin=0.0;running=false;message="Mesa reiniciada."},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Reiniciar mesa")}
                 Text(message,style=MaterialTheme.typography.bodySmall)
-                Text("Simulação aproximada de treino. Efeito lateral aplicado nas tabelas. Sem integração com jogos externos.",style=MaterialTheme.typography.bodySmall)
+                Text("Simulação aproximada de treino. Efeito lateral aplicado nas tabelas. Sobreposição manual opcional.",style=MaterialTheme.typography.bodySmall)
             }
         }
     }

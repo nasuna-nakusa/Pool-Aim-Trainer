@@ -9,7 +9,16 @@ Simulador independente de bilhar para Android 8.0+ (API 26). Kotlin e Jetpack Co
 - Toque para mirar, arraste bolas para reposicioná-las e toque em Tacar para simular.
 - Reinicie a mesa para repetir o treino.
 
-Não reproduz integralmente a física de outros jogos. Não é overlay, mod ou integração com o 8 Ball Pool. Não implementa regras completas de partidas.
+Não reproduz integralmente a física de outros jogos. Não modifica APKs, não lê memória, não captura tela e não automatiza toques. Não implementa regras completas de partidas.
+
+## Sobreposição manual (Android)
+1. Toque em Ativar mira flutuante e autorize exibição sobre outros apps nas configurações do Android. Volte e toque novamente.
+2. Abra o aplicativo de bilhar manualmente. Após girar a tela, recalibre.
+3. No menu flutuante, toque em Mesa e marque dois cantos opostos do campo de jogo. Arraste o texto de status para mover o painel.
+4. Marque Branca e Bolas; escolha Mirar ou Auto. Ajuste força e efeito. A mira é estimada, não sincronizada com o jogo.
+5. Toque em Jogar para permitir toques no app abaixo; Editar para voltar à calibração; Fechar para encerrar a sobreposição. Se as bolas mudarem de posição, use Limpar e marque novamente.
+
+Alguns apps bloqueiam sobreposições; não há tentativa de contornar essa proteção. O funcionamento depende do dispositivo e das permissões. Verifique as regras do jogo antes de usar em partidas.
 
 ## Instalação
 1. Abra a aba Actions do repositório e selecione uma execução bem-sucedida de Android CI.

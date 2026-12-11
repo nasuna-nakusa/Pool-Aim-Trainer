@@ -1,0 +1,94 @@
+package com.poolaimtrainer
+
+import kotlin.math.*
+
+enum class BallKind { WHITE, BLACK, SOLID, STRIPE, UNKNOWN }
+data class ScreenBall(val x:Double,val y:Double,val kind:BallKind)
+data class ScreenTable(val left:Int,val top:Int,val right:Int,val bottom:Int,val balls:List<ScreenBall>)
+/** Local heuristic for flat, overhead, uniformly colored pool tables. No network. */
+object TableVision {
+    private fun rgb(c:Int)=intArrayOf((c ushr 16) and 255,(c ushr 8) and 255,c and 255)
+    private fun hue(c:Int):Int {
+        val r=(c ushr 16) and 255; val g=(c ushr 8) and 255; val b=c and 255
+        val hi=max(r,max(g,b));val lo=min(r,min(g,b));val d=hi-lo
+        if(hi<40 || d<35 || d*100<hi*29)return -1
+        val h=when(hi){r->60.0*(g-b)/d;g->120.0+60.0*(b-r)/d;else->240.0+60.0*(r-g)/d}
+        return (((h+360.0)%360)/20).toInt()
+    }
+    private fun near(a:Int,b:Int):Boolean=a>=0 && b>=0 && min(abs(a-b),18-abs(a-b))<=1
+    fun classify(pixels:IntArray):BallKind {
+        if(pixels.isEmpty())return BallKind.UNKNOWN
+        var white=0;var black=0;var chromatic=0
+        for(c in pixels){
+            val (r,g,b)=rgb(c);val hi=max(r,max(g,b));val lo=min(r,min(g,b))
+            if(lo>145 && hi-lo<65)white++
+            else if(hi<75)black++
+            else if(hi-lo>40 && hi>85)chromatic++
+        }
+        val n=pixels.size.toDouble()
+        return when {
+            white/n>0.72 && chromatic/n<0.18 -> BallKind.WHITE
+            black/n>0.60 -> BallKind.BLACK
+            white/n>=0.20 && chromatic/n>=0.18 -> BallKind.STRIPE
+            chromatic/n>=0.48 -> BallKind.SOLID
+            else -> BallKind.UNKNOWN
+        }
+    }
+    fun detect(w:Int,h:Int,pixels:IntArray):ScreenTable? {
+        if(w<160 || h<100 || pixels.size!=w*h)return null
+        val step=max(2,w/240);val gw=w/step;val gh=h/step
+        val grid=IntArray(gw*gh){i->hue(pixels[(i/gw*step)*w+i%gw*step])}
+        val counts=IntArray(18)
+        for(y in gh/5 until gh*4/5)for(x in gw/8 until gw*7/8){val k=grid[y*gw+x];if(k>=0)counts[k]++}
+        var best:ScreenTable?=null;var bestScore=0.0;var felt=-1
+        for(k in counts.indices.sortedByDescending{counts[it]}.take(5)){
+            if(counts[k]<gw*gh/40)continue
+            val seen=BooleanArray(grid.size);val q=IntArray(grid.size)
+            for(start in grid.indices){
+                if(seen[start] || !near(grid[start],k))continue
+                var head=0;var tail=1;q[0]=start;seen[start]=true
+                var x0=gw;var y0=gh;var x1=0;var y1=0
+                while(head<tail){
+                    val i=q[head++];val x=i%gw;val y=i/gw
+                    x0=min(x0,x);x1=max(x1,x);y0=min(y0,y);y1=max(y1,y)
+                    fun add(j:Int){if(!seen[j] && near(grid[j],k)){seen[j]=true;q[tail++]=j}}
+                    if(x>0)add(i-1);if(x<gw-1)add(i+1);if(y>0)add(i-gw);if(y<gh-1)add(i+gw)
+                }
+                val bw=x1-x0+1;val bh=y1-y0+1;val ratio=bw.toDouble()/bh;val fill=tail.toDouble()/(bw*bh)
+                if(bw<gw*0.44 || bh<gh*0.28 || ratio !in 1.65..2.45 || fill<0.63)continue
+                val score=tail*fill*(1-abs(ratio-2.0)*0.4)
+                if(score>bestScore){bestScore=score;felt=k;best=ScreenTable(x0*step,y0*step,min(w-1,(x1+1)*step),min(h-1,(y1+1)*step),emptyList())}
+            }
+        }
+        val t=best?:return null
+        val width=t.right-t.left;val height=t.bottom-t.top
+        val r=width*0.012; if(r<3)return null
+        val left=t.left+1;val top=t.top+1;val right=t.right-1;val bottom=t.bottom-1
+        val visited=BooleanArray(w*h);val queue=IntArray(w*h);val out=mutableListOf<ScreenBall>()
+        val pocketPositions=listOf(t.left to t.top,(t.left+t.right)/2 to t.top,t.right to t.top,t.left to t.bottom,(t.left+t.right)/2 to t.bottom,t.right to t.bottom)
+        // Segment non-felt regions; reject elongated cue sticks, guidelines and rail fragments.
+        for(y in top until bottom)for(x in left until right){
+            val start=y*w+x
+            if(visited[start] || near(hue(pixels[start]),felt))continue
+            var head=0;var tail=1;queue[0]=start;visited[start]=true
+            var x0=x;var x1=x;var y0=y;var y1=y
+            while(head<tail){
+                val i=queue[head++];val xx=i%w;val yy=i/w
+                x0=min(x0,xx);x1=max(x1,xx);y0=min(y0,yy);y1=max(y1,yy)
+                fun add(j:Int){if(!visited[j] && !near(hue(pixels[j]),felt)){visited[j]=true;queue[tail++]=j}}
+                if(xx>left)add(i-1);if(xx<right-1)add(i+1);if(yy>top)add(i-w);if(yy<bottom-1)add(i+w)
+            }
+            val bw=x1-x0+1;val bh=y1-y0+1
+            if(bw !in (r*0.95).toInt()..(r*2.9).toInt() || bh !in (r*0.95).toInt()..(r*2.9).toInt())continue
+            if(bw.toDouble()/bh !in 0.65..1.55 || tail.toDouble()/(bw*bh)<0.48)continue
+            val cx=(x0+x1)/2.0;val cy=(y0+y1)/2.0
+            if(pocketPositions.any{hypot(cx-it.first,cy-it.second)<r*2.1})continue
+            val sample=ArrayList<Int>()
+            val rr=min(bw,bh)*0.43
+            for(yy in y0..y1)for(xx in x0..x1)if(hypot(xx-cx,yy-cy)<=rr)sample.add(pixels[yy*w+xx])
+            val kind=classify(sample.toIntArray())
+            out.add(ScreenBall((cx-t.left)/width,(cy-t.top)/height,kind))
+        }
+        return t.copy(balls=out.take(16))
+    }
+}

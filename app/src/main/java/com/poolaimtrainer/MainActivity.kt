@@ -1,6 +1,12 @@
 package com.poolaimtrainer
 
 import android.os.Bundle
+import android.app.Activity
+import android.os.Build
+import android.media.projection.MediaProjectionManager
+import android.media.projection.MediaProjectionConfig
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -48,6 +54,11 @@ private fun PoolApp(){
     var message by remember { mutableStateOf("Toque na mesa para mirar. Arraste uma bola para treinar outra posição.") }
     val scope=rememberCoroutineScope()
     val context=LocalContext.current
+    val projectionLauncher=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){result->
+        if(result.resultCode==Activity.RESULT_OK && result.data!=null){
+            context.startForegroundService(Intent(context,AimOverlayService::class.java).setAction("VISION").putExtra("code",result.resultCode).putExtra("projection",result.data))
+        }
+    }
     val forecast=remember(balls,angle,power,spin,running,busy,aim,prediction){
         if(!running && !busy && (aim || prediction)) PoolPhysics.predict(balls,angle,power,spin) else null
     }
@@ -77,7 +88,15 @@ private fun PoolApp(){
                     if(!Settings.canDrawOverlays(context)) context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:"+context.packageName)))
                     else context.startForegroundService(Intent(context, AimOverlayService::class.java))
                 },modifier=Modifier.fillMaxWidth()){Text("Ativar mira flutuante")}
-                Text("Autorize a sobreposição, volte e toque novamente. Depois abra o jogo manualmente.",style=MaterialTheme.typography.bodySmall)
+                Button(onClick={
+                    if(!Settings.canDrawOverlays(context))context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+context.packageName)))
+                    else {
+                        val manager=context.getSystemService(MediaProjectionManager::class.java)
+                        val captureIntent=if(Build.VERSION.SDK_INT>=34)manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay()) else manager.createScreenCaptureIntent()
+                        projectionLauncher.launch(captureIntent)
+                    }
+                },modifier=Modifier.fillMaxWidth()){Text("Ativar visão automática")}
+                Text("Autorize sobreposição e captura de tela. Abra a mesa e toque em Detectar no painel. A análise é local e experimental.",style=MaterialTheme.typography.bodySmall)
                 val latestBalls by rememberUpdatedState(balls)
                 val locked by rememberUpdatedState(running || busy)
                 Canvas(Modifier.fillMaxWidth().aspectRatio(2.0f).pointerInput(Unit){

@@ -92,11 +92,11 @@ object PoolPhysics {
             }
         }
     }
-    fun autoAim(b:List<Ball>,spin:Double):Shot? {
+    fun autoAim(b:List<Ball>,spin:Double,allowed:Set<Int>?=null):Shot? {
         val cue=b.firstOrNull{it.id==0 && !it.sunk} ?: return null
         data class Candidate(val angle:Double,val target:Int,val pocket:Int,val score:Double)
         val candidates=mutableListOf<Candidate>()
-        for(ball in b.filter{it.id!=0 && !it.sunk}) for((idx,pocket) in pockets.withIndex()){
+        for(ball in b.filter{it.id!=0 && !it.sunk && (allowed==null || it.id in allowed)}) for((idx,pocket) in pockets.withIndex()){
             val dir=(pocket-ball.p).unit()
             val ghost=ball.p-dir*(2*R)
             if(clamp(ghost)!=ghost) continue

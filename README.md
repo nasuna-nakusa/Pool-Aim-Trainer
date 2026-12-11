@@ -9,7 +9,7 @@ Simulador independente de bilhar para Android 8.0+ (API 26). Kotlin e Jetpack Co
 - Toque para mirar, arraste bolas para reposicioná-las e toque em Tacar para simular.
 - Reinicie a mesa para repetir o treino.
 
-Não reproduz integralmente a física de outros jogos. Não modifica APKs, não lê memória, não captura tela e não automatiza toques. Não implementa regras completas de partidas.
+Não reproduz integralmente a física de outros jogos. Não modifica APKs, não lê memória, não captura tela sem autorização do sistema e não automatiza toques. Não implementa regras completas de partidas.
 
 ## Sobreposição manual (Android)
 1. Toque em Ativar mira flutuante e autorize exibição sobre outros apps nas configurações do Android. Volte e toque novamente.
@@ -33,3 +33,6 @@ gradle testDebugUnitTest assembleDebug
 
 ## Testes
 Testes JVM para colisão, ricochete, caçapa, busca de tacada e reposicionamento. A compilação automatizada executa os testes antes de disponibilizar o APK.
+
+## Visão experimental (1.3)
+Ative Visão automática na atividade, conceda a permissão de captura do Android e abra uma mesa. Detectar analisa um quadro local; Visão contínua repete a análise a cada três segundos. O painel é ocultado brevemente para a captura, sem salvar ou enviar imagens. Reconhecimento heurístico de tecido uniforme, componentes circulares e cores; não há modelo treinado nem validação com capturas reais. Bolas próximas, sombras, tacos, temas e bolas da cor do tecido podem causar erros. O grupo próprio não é inferido da mesa: use Grupo no painel para indicar lisas/listradas. A captura protegida pelo Android não é contornada.

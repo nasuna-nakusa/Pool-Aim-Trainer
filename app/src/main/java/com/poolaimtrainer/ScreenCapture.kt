@@ -1,0 +1,87 @@
+package com.poolaimtrainer
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Handler
+import android.os.HandlerThread
+import android.view.WindowManager
+import kotlin.math.*
+
+/** A user-authorized capture session; only a requested frame is analyzed and no frame is retained. */
+class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val onStopped:()->Unit) {
+    private val thread=HandlerThread("pool-capture").apply{start()}
+    private val worker=Handler(thread.looper)
+    private val density=context.resources.displayMetrics.densityDpi
+    private val wm=context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private val projection=context.getSystemService(MediaProjectionManager::class.java).getMediaProjection(resultCode,data) ?: error("No projection")
+    private var reader:ImageReader?=null
+    private var display:VirtualDisplay?=null
+    private var closed=false
+    private var width=0
+    private var height=0
+    private var request:((ScreenTable?,Int,Int)->Unit)?=null
+    private var readyAt=0L
+    private val cb=object:MediaProjection.Callback(){
+        override fun onStop(){closeInternal(false);onStopped()}
+        override fun onCapturedContentResize(w:Int,h:Int){if(w>0 && h>0 && (w!=width || h!=height) && !closed)resize(w,h)}
+    }
+    init{
+        projection.registerCallback(cb,worker)
+        val metrics=android.util.DisplayMetrics()
+        @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(metrics)
+        try{
+            width=metrics.widthPixels;height=metrics.heightPixels
+            reader=makeReader(width,height)
+            display=projection.createVirtualDisplay("Pool vision",width,height,density,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,reader!!.surface,null,worker)
+            check(display!=null)
+        }catch(e:Exception){closeInternal(true);throw e}
+    }
+    private fun makeReader(w:Int,h:Int)=ImageReader.newInstance(w,h,PixelFormat.RGBA_8888,2).apply{
+        setOnImageAvailableListener({r->
+            val img=runCatching{r.acquireLatestImage()}.getOrNull()?:return@setOnImageAvailableListener
+            try{
+                val callback=request
+                if(callback!=null && android.os.SystemClock.elapsedRealtime()>=readyAt){
+                    request=null
+                    val frameWidth=img.width;val frameHeight=img.height
+                    val plane=img.planes[0];val buffer=plane.buffer;val stride=plane.rowStride;val pixelStride=plane.pixelStride
+                    val scale=min(1.0,960.0/max(frameWidth,frameHeight))
+                    val sw=(frameWidth*scale).roundToInt();val sh=(frameHeight*scale).roundToInt()
+                    val pixels=IntArray(sw*sh)
+                    for(y in 0 until sh)for(x in 0 until sw){
+                        val i=(y/scale).toInt()*stride+(x/scale).toInt()*pixelStride
+                        pixels[y*sw+x]=0xff000000.toInt() or ((buffer.get(i).toInt() and 255) shl 16) or ((buffer.get(i+1).toInt() and 255) shl 8) or (buffer.get(i+2).toInt() and 255)
+                    }
+                    callback(runCatching{TableVision.detect(sw,sh,pixels)}.getOrNull(),sw,sh)
+                }
+            }finally{img.close()}
+        },worker)
+    }
+    private fun resize(w:Int,h:Int){
+        val old=reader
+        val next=makeReader(w,h)
+        display?.resize(w,h,density);display?.surface=next.surface
+        reader=next;width=w;height=h;old?.close()
+    }
+    fun scan(callback:(ScreenTable?,Int,Int)->Unit){
+        worker.post{
+            if(closed){callback(null,0,0);return@post}
+            request=callback;readyAt=android.os.SystemClock.elapsedRealtime()+320
+            worker.postDelayed({if(request===callback){request=null;callback(null,0,0)}},2500)
+        }
+    }
+    fun close(){worker.post{closeInternal(true)}}
+    private fun closeInternal(stop:Boolean){
+        if(closed)return
+        closed=true;request=null;display?.release();reader?.close();projection.unregisterCallback(cb)
+        if(stop)projection.stop()
+        thread.quitSafely()
+    }
+}

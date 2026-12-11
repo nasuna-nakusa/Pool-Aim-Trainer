@@ -2,6 +2,7 @@ package com.poolaimtrainer
 
 import android.app.*
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.*
 import android.os.*
@@ -32,16 +33,37 @@ class AimOverlayService: Service() {
     private var generation=0
     private var stopped=false
     private var busy=false
+    private var capture:ScreenCapture?=null
+    private var scanning=false
+    private var continuous=false
+    private var group:BallKind?=null
+    private var kinds=emptyMap<Int,BallKind>()
+    private var lastVision:List<Ball>?=null
+    private val repeatScan=object:Runnable {
+        override fun run(){if(continuous && !stopped){if(!scanning && !busy)scan();handler.postDelayed(this,3000)}}
+    }
     override fun onBind(intent:Intent?) = null
     override fun onStartCommand(intent:Intent?, flags:Int,startId:Int):Int {
         if(intent?.action=="STOP"){stopSelf();return START_NOT_STICKY}
-        if(::board.isInitialized)return START_NOT_STICKY
+        val vision=intent?.action=="VISION"
+        val existing=::board.isInitialized
+        if(existing && !vision)return START_NOT_STICKY
         if(!Settings.canDrawOverlays(this)){stopSelf();return START_NOT_STICKY}
         val nm=getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("aim","Mira flutuante",NotificationManager.IMPORTANCE_LOW))
         val stop=PendingIntent.getService(this,1,Intent(this,AimOverlayService::class.java).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification=Notification.Builder(this,"aim").setSmallIcon(android.R.drawable.ic_menu_compass).setContentTitle("Pool Aim Pro").setContentText("Sobreposição manual ativa").setOngoing(true).addAction(Notification.Action.Builder(null,"Encerrar",stop).build()).build()
-        startForeground(20,notification)
+        if(Build.VERSION.SDK_INT>=29){
+            val type=(if(Build.VERSION.SDK_INT>=34)ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0) or (if(vision)ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0)
+            startForeground(20,notification,type)
+        }else startForeground(20,notification)
+        if(vision){
+            val data=if(Build.VERSION.SDK_INT>=33)intent?.getParcelableExtra("projection",Intent::class.java) else @Suppress("DEPRECATION") intent?.getParcelableExtra<Intent>("projection")
+            if(data!=null && capture==null){
+                capture=runCatching{ScreenCapture(this,intent!!.getIntExtra("code",-1),data){handler.post{if(!stopped){continuous=false;capture=null;if(::status.isInitialized)status.text="Captura encerrada pelo Android."}}}}.getOrNull()
+            }
+        }
+        if(existing){status.text=if(capture!=null)"Visão pronta. Toque em Detectar." else "Captura indisponível.";return START_NOT_STICKY}
         wm=getSystemService(WINDOW_SERVICE) as WindowManager
         board=Guide()
         params=WindowManager.LayoutParams(-1,-1,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,PixelFormat.TRANSLUCENT).apply{alpha=0.65f;gravity=Gravity.TOP or Gravity.START}
@@ -58,16 +80,24 @@ class AimOverlayService: Service() {
     }
     private fun createPanel(){
         panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(5),dp(3),dp(5),dp(3));setBackgroundColor(0xE91B2624.toInt())}
-        status=TextView(this).apply{setTextColor(Color.WHITE);textSize=11f;text="Abra o jogo; toque nos 2 cantos."}
+        status=TextView(this).apply{setTextColor(Color.WHITE);textSize=11f;text=if(capture!=null)"Abra a mesa e toque Detectar." else "Abra a mesa; marque os 2 cantos."}
         panel.addView(status)
         val row=LinearLayout(this)
         val extra=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         modeButton=button("Jogar"){setEditing(!editing)}
         row.addView(modeButton)
+        row.addView(button("Detectar"){scan()})
         row.addView(button("Menu"){extra.visibility=if(extra.visibility==View.VISIBLE) View.GONE else View.VISIBLE})
         row.addView(button("Fechar"){stopSelf()})
         panel.addView(row)
         fun addRow(vararg buttons:Button){val r=LinearLayout(this);buttons.forEach{r.addView(it)};extra.addView(r)}
+        addRow(button("Visão contínua"){
+            continuous=!continuous;handler.removeCallbacks(repeatScan)
+            if(continuous && capture!=null){lastVision=null;handler.post(repeatScan)}else{continuous=false;status.text="Visão contínua desativada."}
+        },button("Grupo"){
+            group=when(group){null->BallKind.SOLID;BallKind.SOLID->BallKind.STRIPE;else->null}
+            status.text="Seu grupo: "+(group?.name?:"não definido")
+        })
         addRow(button("Mesa"){resetTable()},button("Branca"){setMode("cue","Toque no centro da bola branca.")},button("Bolas"){setMode("balls","Toque nas bolas-alvo, uma por vez.")})
         addRow(button("Mirar"){setMode("aim","Toque na direção da tacada.")},button("Auto"){autoAim()},button("Limpar"){balls=emptyList();changed();setMode("cue","Marque a branca novamente.")})
         addRow(button("Desfazer"){balls=balls.dropLast(1);changed()},button("Força −"){power=(power-0.1).coerceAtLeast(0.1);changed();values()},button("Força +"){power=(power+0.1).coerceAtMost(1.0);changed();values()})
@@ -88,7 +118,7 @@ class AimOverlayService: Service() {
     }
     private fun values(){status.text="Força "+(power*100).roundToInt()+"% | efeito "+(spin*100).roundToInt()+"%"}
     private fun setMode(next:String,hint:String){if(busy)return;mode=next;setEditing(true);status.text=hint}
-    private fun resetTable(){first=null;table=null;balls=emptyList();changed();setMode("calibrate","Marque os 2 cantos opostos do campo.")}
+    private fun resetTable(){first=null;table=null;balls=emptyList();kinds=emptyMap();lastVision=null;changed();setMode("calibrate","Marque os 2 cantos opostos do campo.")}
     private fun setEditing(value:Boolean){
         editing=value
         params.flags=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or (if(value) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
@@ -110,7 +140,8 @@ class AimOverlayService: Service() {
         if(busy || balls.none{it.id==0} || balls.size<2){status.text="Marque a branca e as bolas primeiro.";return}
         busy=true;status.text="Calculando…";val snapshot=balls;val s=spin;val token=++generation
         executor.execute {
-            val shot=runCatching{PoolPhysics.autoAim(snapshot,s)}.getOrNull()
+            val allowed=if(group==null)null else kinds.filterValues{it==group}.keys
+            val shot=runCatching{PoolPhysics.autoAim(snapshot,s,allowed)}.getOrNull()
             handler.post{
                 if(stopped)return@post
                 busy=false
@@ -121,8 +152,40 @@ class AimOverlayService: Service() {
             }
         }
     }
+    private fun scan(){
+        val session=capture?:run{status.text="Ative visão automática no aplicativo.";return}
+        if(scanning || busy)return
+        scanning=true
+        generation++;prediction=null
+        setEditing(false)
+        board.visibility=View.INVISIBLE
+        panel.visibility=View.INVISIBLE
+        session.scan{result,w,h->handler.post{
+            if(stopped)return@post
+            scanning=false;board.visibility=View.VISIBLE;panel.visibility=View.VISIBLE
+            if(result==null || w<=0 || h<=0){
+                lastVision=null;prediction=null;board.invalidate();status.text="Mesa não reconhecida; tente mesa padrão.";return@post
+            }
+            val metrics=android.util.DisplayMetrics()
+            @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(metrics)
+            val loc=IntArray(2);board.getLocationOnScreen(loc)
+            fun x(p:Int)=p.toFloat()/w*metrics.widthPixels-loc[0]
+            fun y(p:Int)=p.toFloat()/h*metrics.heightPixels-loc[1]
+            table=RectF(x(result.left),y(result.top),x(result.right),y(result.bottom))
+            val white=result.balls.filter{it.kind==BallKind.WHITE}
+            if(white.size!=1){balls=emptyList();lastVision=null;kinds=emptyMap();prediction=null;board.invalidate();status.text="Branca ambígua. Tente Detectar novamente.";return@post}
+            val ordered=white+result.balls.filter{it.kind!=BallKind.WHITE}
+            balls=ordered.mapIndexed{i,b->Ball(i,PoolPhysics.clamp(Vec(b.x*PoolPhysics.WIDTH,b.y*PoolPhysics.HEIGHT)))}
+            kinds=ordered.mapIndexed{i,b->i to b.kind}.toMap()
+            val prev=lastVision;lastVision=balls
+            val stable=prev!=null && prev.size==balls.size && balls.all{b->prev.any{(it.id==0)==(b.id==0) && (it.p-b.p).length()<5}}
+            val solids=kinds.values.count{it==BallKind.SOLID};val stripes=kinds.values.count{it==BallKind.STRIPE}
+            status.text="Detectadas: "+balls.size+" | lisas "+solids+" | listradas "+stripes
+            if(!continuous || stable)changed()else board.invalidate()
+        }}
+    }
     private fun tap(p:PointF){
-        if(!editing || busy)return
+        if(!editing || busy || scanning)return
         if(mode=="calibrate"){
             val f=first
             if(f==null){first=p;status.text="Marque o canto oposto.";board.invalidate();return}
@@ -174,7 +237,7 @@ class AimOverlayService: Service() {
         }
     }
     override fun onDestroy(){
-        stopped=true;generation++;executor.shutdownNow();handler.removeCallbacksAndMessages(null)
+        stopped=true;generation++;continuous=false;capture?.close();executor.shutdownNow();handler.removeCallbacksAndMessages(null)
         if(::panel.isInitialized)runCatching{wm.removeView(panel)}
         if(::board.isInitialized)runCatching{wm.removeView(board)}
         stopForeground(STOP_FOREGROUND_REMOVE)

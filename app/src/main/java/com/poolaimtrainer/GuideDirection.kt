@@ -23,7 +23,7 @@ internal object GuideDirection {
                     val xx=(x-dy*k).roundToInt();val yy=(y+dx*k).roundToInt()
                     val c=pixels[yy*w+xx]
                     val rr=(c ushr 16) and 255;val gg=(c ushr 8) and 255;val bb=c and 255
-                    if(min(rr,min(gg,bb))>160&&max(rr,max(gg,bb))-min(rr,min(gg,bb))<65){light=true;break}
+                    if((min(rr,min(gg,bb))>160&&max(rr,max(gg,bb))-min(rr,min(gg,bb))<65)||(rr>180&&gg>165&&abs(rr-gg)<65&&bb<min(rr,gg)-40)){light=true;break}
                 }
                 samples++
                 if(light){count++;gap=0;end=d}else if(++gap>5)break

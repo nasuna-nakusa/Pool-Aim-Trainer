@@ -33,6 +33,9 @@ class AimOverlayService: Service() {
     private var spin=0.0
     private var prediction:Prediction?=null
     private var routes=listOf<RoutePlan>()
+    private var aimedRoute:AimedRoute?=null
+    private var aimDetected=false
+    private var aimMs=0.0
     private var routeIndex=0
     private var physicsMs=0L
     private var renderMs=0.0
@@ -81,6 +84,7 @@ class AimOverlayService: Service() {
         appendLine("Modo: "+mode)
         appendLine("Grupo: "+(group?.name?:"incerto"))
         appendLine("Rotas verificadas: "+routes.size)
+        appendLine("aim_detected=$aimDetected | target="+(aimedRoute?.hit?.target?.id?:"none")+" | tempo_aim="+String.format(java.util.Locale.ROOT,"%.2f",aimMs)+"ms | sem_cacapa="+(aimedRoute!=null&&aimedRoute?.pocket==null))
         appendLine("tempo_fisica="+physicsMs+"ms | tempo_render="+String.format(java.util.Locale.ROOT,"%.2f",renderMs)+"ms")
         appendLine("Origem do ângulo: "+angleSource)
         appendLine("Ângulo do modelo: "+if(angleSource=="não confirmado")"N/D" else String.format(java.util.Locale.ROOT,"%.2f",angle))
@@ -199,7 +203,7 @@ class AimOverlayService: Service() {
     }
     private fun changed(){
         generation++
-        routes=emptyList();prediction=null;board.invalidate()
+        aimedRoute=null;aimDetected=false;routes=emptyList();prediction=null;board.invalidate()
         if(balls.none{it.id==0} || busy || angleSource=="não confirmado")return
         val token=generation;val snapshot=balls;val a=angle;val p=power;val s=spin
         executor.execute {
@@ -238,7 +242,7 @@ class AimOverlayService: Service() {
         scanning=true
         lastReport=null
         scanCount++
-        generation++;routes=emptyList();prediction=null;angleSource="não confirmado"
+        generation++;aimedRoute=null;aimDetected=false;routes=emptyList();prediction=null;angleSource="não confirmado"
         setEditing(false)
         board.visibility=View.INVISIBLE
         panel.visibility=View.INVISIBLE
@@ -269,12 +273,22 @@ class AimOverlayService: Service() {
             val ordered=white+result.balls.filter{it.kind!=BallKind.WHITE}
             balls=ordered.mapIndexed{i,b->Ball(i,PoolPhysics.clamp(Vec(b.x*PoolPhysics.WIDTH,b.y*PoolPhysics.HEIGHT)))}
             kinds=ordered.mapIndexed{i,b->i to b.kind}.toMap()
-            val prev=lastVision;lastVision=balls
-            val unmatched=prev?.toMutableList()?:mutableListOf();val stable=prev!=null&&prev.size==balls.size&&balls.all{b->val i=unmatched.indexOfFirst{(it.id==0)==(b.id==0)&&(it.p-b.p).length()<5};if(i>=0){unmatched.removeAt(i);true}else false}
-            val solids=kinds.values.count{it==BallKind.SOLID};val stripes=kinds.values.count{it==BallKind.STRIPE}
-            val consistent=result.consistent
-            status.text="Detectadas: "+balls.size+if(!consistent)" | tipos incertos" else " | "+(group?.name?:"Grupo incerto")
-            if(whiteSource!="retida"&&consistent&&(!continuous||stable)&&(solids+stripes>0||group==BallKind.BLACK))autoAim()else board.invalidate()
+            lastVision=balls
+            val start=System.nanoTime()
+            val observed=result.aimAngle
+            aimDetected=observed!=null&&whiteSource!="retida"
+            aimedRoute=if(aimDetected&&observed!=null)AimedRoutePlanner.plan(balls,observed,600.0*PoolPhysics.WIDTH/(result.right-result.left))else null
+            aimMs=result.aimMillis+(System.nanoTime()-start)/1_000_000.0
+            val route=aimedRoute
+            angleSource=if(aimDetected)"guia visual / alvo" else "não confirmado"
+            if(observed!=null)angle=observed
+            status.text=when{
+                !aimDetected->"aim_not_detected"
+                route==null->"Mira sem alvo"
+                route.pocket==null->"Alvo ${route.hit.target.id} | sem_cacapa"
+                else->"Alvo ${route.hit.target.id} | corte ${route.pocket.cut.roundToInt()}°"
+            }
+            board.invalidate()
         }}
     }
     private fun tap(p:PointF){
@@ -317,6 +331,14 @@ class AimOverlayService: Service() {
             fun x(p:Vec)=t.left+(p.x/PoolPhysics.WIDTH*t.width()).toFloat()
             fun y(p:Vec)=t.top+(p.y/PoolPhysics.HEIGHT*t.height()).toFloat()
             if(editing)c.drawRect(t,paint)
+            aimedRoute?.let{route->
+                fun line(a:Vec,b:Vec,color:Int){paint.color=color;paint.strokeWidth=dp(2).toFloat();paint.style=Paint.Style.STROKE;paint.pathEffect=DashPathEffect(floatArrayOf(dp(6).toFloat(),dp(4).toFloat()),0f);c.drawLine(x(a),y(a),x(b),y(b),paint)}
+                line(route.cue,route.hit.contact,Color.WHITE)
+                paint.pathEffect=null;paint.color=0xFF4ADE80.toInt();paint.strokeWidth=dp(3).toFloat()
+                c.drawCircle(x(route.hit.target.p),y(route.hit.target.p),(PoolPhysics.R/PoolPhysics.WIDTH*t.width()).toFloat(),paint)
+                route.pocket?.let{p->val pocket=PoolPhysics.pockets[p.id];line(route.hit.contact,pocket,Color.YELLOW);line(route.hit.target.p,pocket,0xFF4ADE80.toInt())}
+                paint.strokeWidth=dp(2).toFloat();paint.pathEffect=null
+            }
             routes.getOrNull(routeIndex)?.let{route->
                 fun drawTrack(points:List<Vec>,color:Int){if(points.size<2)return;paint.color=color;paint.style=Paint.Style.STROKE;paint.pathEffect=DashPathEffect(floatArrayOf(dp(6).toFloat(),dp(4).toFloat()),0f);val path=Path();points.forEachIndexed{i,p->if(i==0)path.moveTo(x(p),y(p))else path.lineTo(x(p),y(p))};c.drawPath(path,paint)}
                 drawTrack(route.approach,Color.WHITE);drawTrack(listOf(route.ghost,route.target),Color.YELLOW);drawTrack(route.targetPath,0xFF4ADE80.toInt());paint.pathEffect=null;paint.color=Color.WHITE;paint.style=Paint.Style.STROKE;c.drawCircle(x(route.ghost),y(route.ghost),(PoolPhysics.R/PoolPhysics.WIDTH*t.width()).toFloat(),paint);paint.style=Paint.Style.FILL;paint.textSize=dp(11).toFloat();c.drawText(route.cutAngle.roundToInt().toString()+"°",x(route.ghost)+dp(10),y(route.ghost)-dp(10),paint);paint.style=Paint.Style.STROKE

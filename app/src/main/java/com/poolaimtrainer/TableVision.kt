@@ -4,7 +4,7 @@ import kotlin.math.*
 
 enum class BallKind { WHITE, BLACK, SOLID, STRIPE, UNKNOWN }
 data class ScreenBall(val x:Double,val y:Double,val kind:BallKind,val confidence:Double=0.0,val tentative:Boolean=false,val neutral:Double=0.0,val brightness:Double=0.0)
-data class ScreenTable(val left:Int,val top:Int,val right:Int,val bottom:Int,val balls:List<ScreenBall>,val diagnostics:String="",val tentative:List<ScreenBall> = emptyList(),val whiteSource:String="perdida",val whiteMissed:Int=0,val consistent:Boolean=false)
+data class ScreenTable(val left:Int,val top:Int,val right:Int,val bottom:Int,val balls:List<ScreenBall>,val diagnostics:String="",val tentative:List<ScreenBall> = emptyList(),val whiteSource:String="perdida",val whiteMissed:Int=0,val consistent:Boolean=false,val aimAngle:Double?=null,val aimMillis:Double=0.0)
 class TableCache { internal var table:ScreenTable?=null;internal var felt=-1;internal var w=0;internal var h=0;internal var frames=0;fun reset(){table=null;felt=-1;w=0;h=0;frames=0} }
 /** Local heuristic for flat, overhead, uniformly colored pool tables. No network. */
 object TableVision {

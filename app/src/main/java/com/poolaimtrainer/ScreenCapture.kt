@@ -80,7 +80,17 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val onSto
                     stage="detector"
                     val raw=TableVision.detect(sw,sh,pixels,cache=null){step->stage=step}
                     if(raw==null)tracker.reset()
-                    val result=raw?.let{tracker.update(it)}
+                    val tracked=raw?.let{tracker.update(it)}
+                    val aimStart=System.nanoTime()
+                    val white=tracked?.balls?.filter{it.kind==BallKind.WHITE}?.singleOrNull()
+                    val aim=if(tracked!=null&&white!=null&&tracked.whiteMissed==0){
+                        val tw=tracked.right-tracked.left;val th=tracked.bottom-tracked.top
+                        GuideDirection.read(sw,sh,pixels,tracked.left+white.x*tw,tracked.top+white.y*th,tw*PoolPhysics.R/PoolPhysics.WIDTH,tracked.left,tracked.top,tracked.right,tracked.bottom)?.let{
+                            val a=Math.toRadians(it.degrees)
+                            Math.toDegrees(atan2(sin(a)*PoolPhysics.HEIGHT/th,cos(a)*PoolPhysics.WIDTH/tw))
+                        }
+                    }else null
+                    val result=tracked?.copy(aimAngle=aim,aimMillis=(System.nanoTime()-aimStart)/1_000_000.0)
                     val visionMs=android.os.SystemClock.elapsedRealtime()-visionStart
                     lastDiagnostic="$details | etapa=$stage | resultado=${if(result==null) "sem_mesa" else "ok"} | modo_pipeline=sincrono | cache_mesa=desativado | tempo_leitura=${readMs}ms | tempo_visao=${visionMs}ms | tempo=${readMs+visionMs}ms"
                     if(!closed)callback(result,sw,sh)

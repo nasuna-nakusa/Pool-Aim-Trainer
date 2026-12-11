@@ -11,8 +11,8 @@ internal object TableBounds {
             w>900->"width>max_900"
             h<200->"height<min_200"
             h>500->"height>max_500"
-            aspect<1.3->"aspect<min_1.3"
-            aspect>3.0->"aspect>max_3.0"
+            aspect<0.9->"aspect<min_0.9"
+            aspect>3.5->"aspect>max_3.5"
             fill<.70->"fill<min_0.70"
             width.toDouble()*height/(frameWidth.toDouble()*frameHeight)>.90->"area>max_0.90"
             else->null

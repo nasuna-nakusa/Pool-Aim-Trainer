@@ -4,7 +4,7 @@ import kotlin.math.*
 
 enum class BallKind { WHITE, BLACK, SOLID, STRIPE, UNKNOWN }
 data class ScreenBall(val x:Double,val y:Double,val kind:BallKind,val confidence:Double=0.0,val tentative:Boolean=false,val neutral:Double=0.0,val brightness:Double=0.0,val outerWhite:Double=-1.0,val radius:Double=0.0)
-data class ScreenTable(val left:Int,val top:Int,val right:Int,val bottom:Int,val balls:List<ScreenBall>,val diagnostics:String="",val tentative:List<ScreenBall> = emptyList(),val whiteSource:String="perdida",val whiteMissed:Int=0,val consistent:Boolean=false,val aimAngle:Double?=null,val aimMillis:Double=0.0,val feltCalibration:FeltRange?=null)
+data class ScreenTable(val left:Int,val top:Int,val right:Int,val bottom:Int,val balls:List<ScreenBall>,val diagnostics:String="",val tentative:List<ScreenBall> = emptyList(),val whiteSource:String="perdida",val whiteMissed:Int=0,val consistent:Boolean=false,val aimAngle:Double?=null,val aimMillis:Double=0.0,val feltCalibration:FeltRange?=null,val visualAim:VisualAimPlanner.Result?=null)
 class TableCache { internal var table:ScreenTable?=null;internal var felt=-1;internal var w=0;internal var h=0;internal var frames=0;fun reset(){table=null;felt=-1;w=0;h=0;frames=0} }
 /** Local heuristic for flat, overhead, uniformly colored pool tables. No network. */
 object TableVision {
@@ -215,12 +215,18 @@ object TableVision {
             out.add(observation(sample.toIntArray(),(cx-t.left)/width,(cy-t.top)/height,pixels,w,cx,cy,min(bw,bh)*.5))
         }
         val componentAccepted=out.size
+        var rejectedRadius=0
+        fun medianRadius(values:List<Double>):Double{val s=values.filter{it>0}.sorted();return if(s.isEmpty())r else (s[(s.size-1)/2]+s[s.size/2])/2}
+        var radiusMedian=medianRadius(out.map{it.radius})
+        if(out.size>=3){val before=out.size;out.removeAll{it.radius<.6*radiusMedian||it.radius>1.4*radiusMedian};rejectedRadius+=before-out.size}
         var circleCount=0;var added=0;var ambiguous=0;val tentative=mutableListOf<ScreenBall>()
         if(out.size<16){
             report("votacao_circular")
             val circles=CircleCandidates.find(w,h,pixels,left,top,right,bottom,r)
             circleCount=circles.size
+            if(out.size<3)radiusMedian=medianRadius(out.map{it.radius}+circles.map{it.radius.toDouble()})
             for(c in circles){
+                if(c.radius<.6*radiusMedian||c.radius>1.4*radiusMedian){rejectedRadius++;continue}
                 if(pocketPositions.any{hypot((c.x-it.first).toDouble(),(c.y-it.second).toDouble())<r*2.1})continue
                 if(out.any{hypot(it.x*width+t.left-c.x,it.y*height+t.top-c.y)<max(r,c.radius.toDouble())*1.4})continue
                 val sample=ArrayList<Int>()
@@ -239,7 +245,8 @@ object TableVision {
             val winner=fallbackRange?:FeltCalibration.defaults.firstOrNull{range->(felt*10+5) in range.hMin..range.hMax&&range.name!="cinza"}
             winner?.let{FeltCalibration.estimate(w,h,pixels,t,it)}
         }else null
+        report("vision.raio_mediana="+String.format(java.util.Locale.ROOT,"%.2f",radiusMedian)+" | bolas_validas=${out.size} | bolas_rejeitadas_raio=$rejectedRadius")
         report("concluido")
-        return t.copy(feltCalibration=learned,balls=out.take(16),tentative=tentative.take(16),diagnostics="cache_mesa=$cacheHit | felt_bin=$felt | opening_radius=$kernelRadius | components=$components | rejected_size=$rejectedSize | rejected_shape=$rejectedShape | rejected_pocket=$rejectedPocket | component_accepted=$componentAccepted | circle_candidates=$circleCount | circle_added=$added | circle_ambiguous=$ambiguous | accepted=${out.size} | raw_classificacao_consistente=${!invalidGroup}")
+        return t.copy(feltCalibration=learned,balls=out.take(16),tentative=tentative.take(16),diagnostics="cache_mesa=$cacheHit | felt_bin=$felt | opening_radius=$kernelRadius | components=$components | rejected_size=$rejectedSize | rejected_shape=$rejectedShape | rejected_pocket=$rejectedPocket | component_accepted=$componentAccepted | circle_candidates=$circleCount | circle_added=$added | circle_ambiguous=$ambiguous | accepted=${out.size} | vision.raio_mediana=$radiusMedian | bolas_validas=${out.size} | bolas_rejeitadas_raio=$rejectedRadius | raw_classificacao_consistente=${!invalidGroup}")
     }
 }

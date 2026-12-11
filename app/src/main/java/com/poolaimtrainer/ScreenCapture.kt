@@ -114,7 +114,7 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val trace
                         null
                     }else TableVision.detect(sw,sh,pixels,cache=null,calibration=savedRange,autoCalibration=true,overlayMask=filtered.mask){step->
                         stage=step
-                        if(step.startsWith("detect.")||step.startsWith("mesa_sem_candidato"))trace.add(step)
+                        if(step.startsWith("detect.")||step.startsWith("mesa_sem_candidato")||step.startsWith("vision.raio_mediana"))trace.add(step)
                     }
                     // Persist only after a plausible table was detected, never from a blank frame.
                     if(savedRange==null&&raw?.feltCalibration!=null){
@@ -135,14 +135,22 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val trace
                     trace.add("branca.estado fonte=${ws.source} ausente_frames=${ws.missed} req=$requests")
                     val aimStart=System.nanoTime()
                     val white=tracked?.balls?.filter{it.kind==BallKind.WHITE}?.singleOrNull()
-                    val aim=if(tracked!=null&&white!=null&&tracked.whiteMissed==0){
-                        val tw=tracked.right-tracked.left;val th=tracked.bottom-tracked.top
-                        GuideDirection.read(sw,sh,pixels,tracked.left+white.x*tw,tracked.top+white.y*th,tw*PoolPhysics.R/PoolPhysics.WIDTH,tracked.left,tracked.top,tracked.right,tracked.bottom)?.let{
-                            val a=Math.toRadians(it.degrees)
-                            Math.toDegrees(atan2(sin(a)*PoolPhysics.HEIGHT/th,cos(a)*PoolPhysics.WIDTH/tw))
+                    var observed:VisualAimPlanner.Result?=null
+                    var aim:Double?=null
+                    if(tracked!=null&&white!=null&&tracked.whiteMissed==0){
+                        val reading=AimLineDetector.read(sw,sh,pixels,tracked,white)
+                        val line=reading.line
+                        trace.add("aim.hough linhas=${reading.lines} apos_filtro=${reading.filtered} aim_detected=${line!=null} | aim_dir=${line?.direction} | linha_comprimento=${line?.length?:0.0}")
+                        if(line!=null){
+                            val ordered=listOf(white)+tracked.balls.filter{it.kind!=BallKind.WHITE}
+                            observed=VisualAimPlanner.plan(tracked,ordered,line)
+                            val tw=tracked.right-tracked.left;val th=tracked.bottom-tracked.top
+                            aim=Math.toDegrees(atan2(line.direction.y*PoolPhysics.HEIGHT/th,line.direction.x*PoolPhysics.WIDTH/tw))
+                            trace.add("aim.raycast target=${observed.target?:"none"} contact=${observed.contact} motivo=${observed.rayReason} tempo=${observed.rayMillis}ms")
+                            trace.add("aim.rota target=${observed.target?:"none"} rotas=${observed.routes.size} melhor_difficulty=${observed.routes.firstOrNull()?.difficulty} cacapa=${observed.routes.firstOrNull()?.id} tempo=${observed.routeMillis}ms")
                         }
-                    }else null
-                    val result=tracked?.copy(aimAngle=aim,aimMillis=(System.nanoTime()-aimStart)/1_000_000.0)
+                    }else trace.add("aim.hough linhas=0 apos_filtro=0 aim_detected=false | motivo=branca_nao_confirmada")
+                    val result=tracked?.copy(aimAngle=aim,visualAim=observed,aimMillis=(System.nanoTime()-aimStart)/1_000_000.0)
                     val visionMs=android.os.SystemClock.elapsedRealtime()-visionStart
                     lastDiagnostic="$details | etapa=$stage | resultado=${if(result==null) "sem_mesa" else "ok"} | modo_pipeline=sincrono | cache_mesa=desativado | tempo_leitura=${readMs}ms | tempo_visao=${visionMs}ms | tempo=${readMs+visionMs}ms"
                     trace.add("reader.resultado req=$requests etapa=$stage mesa=${result!=null} bolas=${result?.balls?.size?:0} tempo=${visionMs}ms | "+details)

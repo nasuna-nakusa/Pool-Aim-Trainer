@@ -34,6 +34,7 @@ class AimOverlayService: Service() {
     private var prediction:Prediction?=null
     private var routes=listOf<RoutePlan>()
     private var aimedRoute:AimedRoute?=null
+    private var visualAim:VisualAimPlanner.Result?=null
     private var aimDetected=false
     private var aimMs=0.0
     private var routeIndex=0
@@ -83,7 +84,7 @@ class AimOverlayService: Service() {
         return "overlay.painel_flags_secure=$panelSecure | overlay.desenho_flags_secure=$boardSecure | painel_visivel=${panel.visibility==View.VISIBLE} | desenho_visivel=${board.visibility==View.VISIBLE} | desenho_ativo=$drawingReady | falhas_desenho=$drawingFailures"
     }
     private fun diagnostic():String=buildString{
-        appendLine("Pool Aim Pro 1.4.8 — Diagnóstico")
+        appendLine("Pool Aim Pro 1.4.9 — Diagnóstico")
         appendLine("Pacote: "+packageName)
         appendLine("Android: "+Build.VERSION.RELEASE+" / API "+Build.VERSION.SDK_INT)
         appendLine("Dispositivo: "+Build.MODEL)
@@ -105,6 +106,7 @@ class AimOverlayService: Service() {
         appendLine("Modo: "+mode)
         appendLine("Grupo: "+(group?.name?:"incerto"))
         appendLine("Rotas verificadas: "+routes.size)
+        appendLine("Rotas geométricas da mira: "+(visualAim?.routes?.size?:0))
         appendLine("aim_detected=$aimDetected | target="+(aimedRoute?.hit?.target?.id?:"none")+" | tempo_aim="+String.format(java.util.Locale.ROOT,"%.2f",aimMs)+"ms | sem_cacapa="+(aimedRoute!=null&&aimedRoute?.viable!=true))
         appendLine("blockers="+(aimedRoute?.blockers?.distinctBy{it.ball.id}?.size?:0)+" | tempo_blockers="+String.format(java.util.Locale.ROOT,"%.3f",aimedRoute?.blockerMillis?:0.0)+"ms")
         appendLine("tempo_fisica="+physicsMs+"ms | tempo_render="+String.format(java.util.Locale.ROOT,"%.2f",renderMs)+"ms")
@@ -166,7 +168,7 @@ class AimOverlayService: Service() {
     private fun createPanel(){
         panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(9),dp(8),dp(9),dp(8));background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(14).toFloat();setColor(0xF0182521.toInt())}}
         status=TextView(this).apply{setTextColor(Color.WHITE);textSize=11f;text=if(capture!=null)"Abra a mesa e toque Detectar." else "Abra a mesa; marque os 2 cantos."}
-        val title=TextView(this).apply{text="POOL AIM PRO  •  1.4.8";textSize=14f;setTextColor(0xFF86EFAC.toInt());setPadding(dp(4),dp(2),dp(4),dp(6))}
+        val title=TextView(this).apply{text="POOL AIM PRO  •  1.4.9";textSize=14f;setTextColor(0xFF86EFAC.toInt());setPadding(dp(4),dp(2),dp(4),dp(6))}
         val expanded=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         val bubble=TextView(this).apply{text="P";gravity=Gravity.CENTER;textSize=24f;setTextColor(Color.WHITE);background=android.graphics.drawable.GradientDrawable().apply{shape=android.graphics.drawable.GradientDrawable.OVAL;setColor(0xFF235B47.toInt())};visibility=View.GONE;contentDescription="Expandir painel com dois toques"}
         fun minimize(value:Boolean){expanded.visibility=if(value)View.GONE else View.VISIBLE;bubble.visibility=if(value)View.VISIBLE else View.GONE;panel.setPadding(if(value)0 else dp(9),if(value)0 else dp(8),if(value)0 else dp(9),if(value)0 else dp(8));panel.background=if(value)null else android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(14).toFloat();setColor(0xF0182521.toInt())}}
@@ -257,7 +259,7 @@ class AimOverlayService: Service() {
     }
     private fun changed(){
         generation++
-        aimedRoute=null;aimDetected=false;routes=emptyList();prediction=null;board.invalidate()
+        aimedRoute=null;visualAim=null;aimDetected=false;routes=emptyList();prediction=null;board.invalidate()
         if(balls.none{it.id==0} || busy || angleSource=="não confirmado")return
         val token=generation;val snapshot=balls;val a=angle;val p=power;val s=spin
         executor.execute {
@@ -273,7 +275,7 @@ class AimOverlayService: Service() {
     }
     private fun autoAim(){
         if(busy||scanning||balls.none{it.id==0}||balls.size<2){status.text="Sem rota: confirme as bolas.";return}
-        busy=true;aimedRoute=null;aimDetected=false;routes=emptyList();prediction=null;angleSource="não confirmado";board.invalidate()
+        busy=true;aimedRoute=null;visualAim=null;aimDetected=false;routes=emptyList();prediction=null;angleSource="não confirmado";board.invalidate()
         status.text="Calculando rota…"
         val snapshot=balls;val effect=spin;val token=++generation
         val allowed=if(kinds.keys.none{it!=0})null else kinds.filterValues{if(group==null)it==BallKind.SOLID||it==BallKind.STRIPE else it==group}.keys
@@ -317,7 +319,7 @@ class AimOverlayService: Service() {
         val mask=runCatching{drawingMask()}.onFailure{detectTrace.add("overlay.mask_error "+it.javaClass.simpleName+": "+it.message)}.getOrNull()
         detectTrace.add("overlay.mask desenho_ativo=$drawingReady pixels_mascara=${mask?.covered?.count{it}?:0}")
         detectTrace.add("scan: limpa rotas e previsão (comportamento existente)")
-        generation++;aimedRoute=null;aimDetected=false;routes=emptyList();prediction=null;angleSource="não confirmado"
+        generation++;aimedRoute=null;visualAim=null;aimDetected=false;routes=emptyList();prediction=null;angleSource="não confirmado"
         setEditing(false)
         detectTrace.add("scan.overlay_estado antes | "+overlayState())
         session.scan(mask=mask){result,w,h->handler.post{
@@ -357,20 +359,26 @@ class AimOverlayService: Service() {
             lastVision=balls
             val start=System.nanoTime()
             val observed=result.aimAngle
-            aimDetected=observed!=null&&whiteSource!="retida"
-            aimedRoute=if(aimDetected&&observed!=null)AimedRoutePlanner.plan(balls,observed,600.0*PoolPhysics.WIDTH/(result.right-result.left))else null
-            aimMs=(result.aimMillis+(System.nanoTime()-start)/1_000_000.0-(aimedRoute?.blockerMillis?:0.0)).coerceAtLeast(0.0)
+            visualAim=result.visualAim
+            aimDetected=observed!=null&&visualAim!=null&&whiteSource!="retida"
+            val found=visualAim
+            val id=found?.target
+            val contact=found?.contact
+            val target=balls.firstOrNull{it.id==id}
+            // Stage A: geometry only. Blocker evaluation remains deferred to Stage B.
+            aimedRoute=if(aimDetected&&observed!=null&&target!=null&&contact!=null&&found!=null)AimedRoute(balls.first().p,AimHit(target,contact),found.routes.firstOrNull(),observed,viable=found.routes.isNotEmpty())else null
+            aimMs=result.aimMillis+(System.nanoTime()-start)/1_000_000.0
             val route=aimedRoute
             angleSource=if(aimDetected)"guia visual / alvo" else "não confirmado"
             if(observed!=null)angle=observed
             status.text=when{
                 !aimDetected->"aim_not_detected"
                 route==null->"Mira sem alvo"
-                route.blockers.isNotEmpty()->"Bloqueio: bola ${route.blockers.first().ball.id} | corte ${route.pocket?.cut?.roundToInt()?:0}°"
-                !route.viable->"Alvo ${route.hit.target.id} | sem_cacapa"
-                else->"Alvo ${route.hit.target.id} | Caminho limpo | corte ${route.pocket?.cut?.roundToInt()?:0}°"
+                route.pocket==null->"Alvo ${route.hit.target.id} | sem_cacapa"
+                else->"Alvo ${route.hit.target.id} | corte ${route.pocket.cut.roundToInt()}° | rotas ${found?.routes?.size?:0}"
             }
-            status.setTextColor(if(route?.blockers?.isNotEmpty()==true)0xFFFCA5A5.toInt() else if(route?.viable==true)0xFF86EFAC.toInt() else Color.WHITE)
+            status.setTextColor(Color.WHITE)
+            detectTrace.add("aim.resultado aim_detected=$aimDetected target=${id?:"none"} rotas=${found?.routes?.size?:0} tempo_aim="+String.format(java.util.Locale.ROOT,"%.2f",aimMs)+"ms")
             board.invalidate()
         }}
     }
@@ -417,10 +425,10 @@ class AimOverlayService: Service() {
             if(editing)c.drawRect(t,paint)
             aimedRoute?.let{route->
                 fun line(a:Vec,b:Vec,color:Int){paint.color=color;paint.strokeWidth=dp(2).toFloat();paint.style=Paint.Style.STROKE;paint.pathEffect=DashPathEffect(floatArrayOf(dp(6).toFloat(),dp(4).toFloat()),0f);c.drawLine(x(a),y(a),x(b),y(b),paint)}
-                line(route.cue,route.hit.contact,Color.WHITE)
+                line(visualAim?.origin?:route.cue,route.hit.contact,Color.WHITE)
                 paint.pathEffect=null;paint.color=0xFF4ADE80.toInt();paint.strokeWidth=dp(3).toFloat()
                 c.drawCircle(x(route.hit.target.p),y(route.hit.target.p),(PoolPhysics.R/PoolPhysics.WIDTH*t.width()).toFloat(),paint)
-                route.pocket?.let{p->val pocket=PoolPhysics.pockets[p.id];line(route.hit.contact,pocket,Color.YELLOW);line(route.hit.target.p,pocket,0xFF4ADE80.toInt())}
+                route.pocket?.let{p->val pocket=PoolPhysics.pockets[p.id];paint.color=Color.WHITE;paint.pathEffect=DashPathEffect(floatArrayOf(dp(4).toFloat(),dp(3).toFloat()),0f);c.drawCircle(x(p.ghost),y(p.ghost),(PoolPhysics.R/PoolPhysics.WIDTH*t.width()).toFloat(),paint);line(p.ghost,pocket,Color.YELLOW);line(route.hit.target.p,pocket,0xFF4ADE80.toInt())}
                 route.blockers.forEach{block->line(block.from,block.ball.p,Color.RED);paint.pathEffect=null;paint.color=Color.RED;paint.strokeWidth=dp(3).toFloat();c.drawCircle(x(block.ball.p),y(block.ball.p),(PoolPhysics.R/PoolPhysics.WIDTH*t.width()).toFloat(),paint)}
                 if(route.bank.size==3){paint.color=Color.YELLOW;paint.pathEffect=null;paint.strokeWidth=dp(3).toFloat();for(i in 0 until route.bank.lastIndex)c.drawLine(x(route.bank[i]),y(route.bank[i]),x(route.bank[i+1]),y(route.bank[i+1]),paint)}
                 route.alternative?.let{p->paint.color=0xFF4ADE80.toInt();paint.pathEffect=null;paint.strokeWidth=dp(3).toFloat();val pocket=PoolPhysics.pockets[p.id];c.drawLine(x(route.hit.target.p),y(route.hit.target.p),x(pocket),y(pocket),paint)}

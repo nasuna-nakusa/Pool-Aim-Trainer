@@ -43,7 +43,7 @@ object FeltCalibration {
         for(range in ranges){
             tried.add(range.name)
             val seen=BooleanArray(grid.size);val queue=IntArray(grid.size)
-            var best:Located?=null;var score=0.0
+            var best:Located?=null;var bestFill=-1.0;var bestArea=0;var accepted=0;var rejected=0;var largestRejectedArea=0;var largestRejected="nenhum"
             for(start in grid.indices){
                 if(seen[start]||!range.matches(grid[start]))continue
                 var head=0;var tail=1;queue[0]=start;seen[start]=true
@@ -58,14 +58,21 @@ object FeltCalibration {
                 val ratio=bw.toDouble()/bh;val fill=tail.toDouble()/(bw*bh)
                 val area=bw.toDouble()*bh/(gw*gh)
                 // SUPOSIÇÃO: table is inside the capture and does not cover its entire area.
-                if(bw<gw*.44||bh<gh*.28||ratio !in 1.65..2.45||fill<.63||area>.90)continue
-                val candidateScore=tail*fill*(1-abs(ratio-2.0)*.4)
-                if(candidateScore>score){
-                    score=candidateScore
+                val reason=TableBounds.reason(bw*step,bh*step,w,h,fill)
+                if(reason!=null){
+                    rejected++
+                    if(bw*bh>largestRejectedArea){largestRejectedArea=bw*bh;largestRejected=TableBounds.describe(bw*step,bh*step,fill)+" | motivo="+reason}
+                    continue
+                }
+                accepted++
+                if(TableBounds.better(fill,bw*bh,bestFill,bestArea)){
+                    bestFill=fill;bestArea=bw*bh
                     best=Located(ScreenTable(x0*step,y0*step,min(w-1,(x1+1)*step),min(h-1,(y1+1)*step),emptyList()),range,area)
                 }
             }
-            if(best!=null){report("detect.mesa tentativas=${tried} sucesso=${range.name} area=${(best.area*100).roundToInt()}%");return best}
+            if(largestRejectedArea>0)report("detect.dimensao_rejeitada | range=${range.name} | "+largestRejected)
+            report("detect.dimensao_contagem | range=${range.name} aceitas=$accepted rejeitadas=$rejected")
+            if(best!=null){report("detect.dimensao_aceita | range=${range.name} | "+TableBounds.describe(best.table.right-best.table.left,best.table.bottom-best.table.top,bestFill));report("detect.mesa tentativas=${tried} sucesso=${range.name} area=${(best.area*100).roundToInt()}%");return best}
         }
         report("detect.mesa tentativas=$tried sucesso=nenhum area=0%")
         return null

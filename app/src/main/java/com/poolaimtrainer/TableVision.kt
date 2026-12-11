@@ -119,7 +119,7 @@ object TableVision {
         val grid=IntArray(gw*gh){i->hue(pixels[(i/gw*step)*w+i%gw*step])}
         val counts=IntArray(18)
         for(y in gh/5 until gh*4/5)for(x in gw/8 until gw*7/8){val k=grid[y*gw+x];if(k>=0)counts[k]++}
-        var best:ScreenTable?=null;var bestScore=0.0
+        var best:ScreenTable?=null;var bestFill=-1.0;var bestArea=0;var acceptedDimensions=0;var largestRejectedArea=0;var largestRejected="nenhum"
         var examined=0;var rejectedDimensions=0;var rejectedRatio=0;var rejectedFill=0
         var largestArea=0;var largestInfo="nenhum"
         report("componentes_mesa")
@@ -139,15 +139,24 @@ object TableVision {
                 val bw=x1-x0+1;val bh=y1-y0+1;val ratio=bw.toDouble()/bh;val fill=tail.toDouble()/(bw*bh)
                 examined++
                 if(bw*bh>largestArea){largestArea=bw*bh;largestInfo="bin=$k,${bw*step}x${bh*step},preenchimento=${(fill*100).roundToInt()}%"}
-                if(bw<gw*0.44 || bh<gh*0.28){rejectedDimensions++;continue}
-                if(ratio !in 1.65..2.45){rejectedRatio++;continue}
-                if(fill<0.63){rejectedFill++;continue}
-                val score=tail*fill*(1-abs(ratio-2.0)*0.4)
-                if(score>bestScore){bestScore=score;felt=k;best=ScreenTable(x0*step,y0*step,min(w-1,(x1+1)*step),min(h-1,(y1+1)*step),emptyList())}
+                val reason=TableBounds.reason(bw*step,bh*step,w,h,fill)
+                if(reason!=null){
+                    when{reason.startsWith("aspect")->rejectedRatio++;reason.startsWith("fill")->rejectedFill++;else->rejectedDimensions++}
+                    if(bw*bh>largestRejectedArea){largestRejectedArea=bw*bh;largestRejected=TableBounds.describe(bw*step,bh*step,fill)+" | motivo="+reason}
+                    continue
+                }
+                acceptedDimensions++
+                if(TableBounds.better(fill,bw*bh,bestFill,bestArea)){
+                    bestFill=fill;bestArea=bw*bh;felt=k
+                    best=ScreenTable(x0*step,y0*step,min(w-1,(x1+1)*step),min(h-1,(y1+1)*step),emptyList())
+                }
             }
         }
+        if(largestRejectedArea>0)report("detect.dimensao_rejeitada | "+largestRejected)
+        report("detect.dimensao_contagem | aceitas=$acceptedDimensions rejeitadas=${rejectedDimensions+rejectedRatio+rejectedFill}")
         val found=best
         if(found!=null){
+            report("detect.dimensao_aceita | "+TableBounds.describe(found.right-found.left,found.bottom-found.top,bestFill))
             selected=found
             cache?.let{it.table=found;it.felt=felt;it.w=w;it.h=h;it.frames=1}
         }else{

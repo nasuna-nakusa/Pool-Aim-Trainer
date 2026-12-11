@@ -34,8 +34,10 @@ internal object CircleCandidates {
         val dirs=List(24){i->val a=i*2*PI/24;cos(a) to sin(a)}
         val proposals=ArrayList<CircleCandidate>()
         for(y in t+lo+2 until b-lo-2)for(x in l+lo+2 until r-lo-2){
-            val i=y*w+x;var v=0;var radius=lo
-            for(rad in lo..hi){val q=accum[rad-lo][i];if(q>v){v=q;radius=rad}}
+            for(radius in lo..hi){
+            val votes=accum[radius-lo]
+            var v=0
+            for(dy in -1..1)for(dx in -1..1)v+=votes[(y+dy)*w+x+dx]
             if(v<8||x-radius-1<l||x+radius+1>=r||y-radius-1<t||y+radius+1>=b)continue
             var hits=0
             for((cx,sy) in dirs){
@@ -48,6 +50,7 @@ internal object CircleCandidates {
                 if(ok)hits++
             }
             if(hits>=16)proposals.add(CircleCandidate(x,y,radius,hits,v))
+            }
         }
         val out=ArrayList<CircleCandidate>()
         for(c in proposals.sortedWith(compareByDescending<CircleCandidate>{it.support}.thenByDescending{it.votes})){

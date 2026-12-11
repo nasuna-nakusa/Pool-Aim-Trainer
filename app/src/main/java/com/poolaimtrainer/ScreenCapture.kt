@@ -25,6 +25,8 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val trace
     private var display:VirtualDisplay?=null
     @Volatile private var closed=false
     private val tracker=BallTracker()
+    @Volatile var whiteState=BallTracker.WhiteState(null,"perdida",0)
+        private set
     private val calibrationPrefs=context.getSharedPreferences("felt_calibration_v1",Context.MODE_PRIVATE)
     @Volatile private var savedRange=FeltRange.decode(calibrationPrefs.getString("hsv_range",null))
     fun calibrationState()=savedRange?.let{"ranges_"+it.name}?:"auto_default"
@@ -122,8 +124,15 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val trace
                             trace.add("calibracao.auto_persistida | range_vencedor=${range.name} hsv=${range.values()}")
                         }else trace.add("calibracao.persistencia_falhou")
                     }
-                    if(raw==null)tracker.reset()
                     val tracked=raw?.let{tracker.update(it)}
+                    whiteState=if(tracked==null)tracker.missingScene()else tracker.whiteState()
+                    val ws=whiteState
+                    if(ws.source=="raw"&&ws.ball!=null){
+                        val whiteBall=ws.ball
+                        trace.add("branca.deteccao raw=aceita x=${(whiteBall.x*(raw!!.right-raw.left)+raw.left).roundToInt()} y=${(whiteBall.y*(raw.bottom-raw.top)+raw.top).roundToInt()} conf="+String.format(java.util.Locale.ROOT,"%.2f",whiteBall.confidence))
+                    }
+                    details+=" | branca_fonte=${ws.source} | branca_ausente_frames=${ws.missed}"
+                    trace.add("branca.estado fonte=${ws.source} ausente_frames=${ws.missed} req=$requests")
                     val aimStart=System.nanoTime()
                     val white=tracked?.balls?.filter{it.kind==BallKind.WHITE}?.singleOrNull()
                     val aim=if(tracked!=null&&white!=null&&tracked.whiteMissed==0){
@@ -141,6 +150,7 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val trace
                     }catch(e:Exception){
                         lastDiagnostic="$details | etapa=$stage | excecao=${e.javaClass.simpleName}: ${e.message.orEmpty()} | local=${e.stackTrace.firstOrNull()}"
                         trace.add("reader.process_exception req=$requests etapa=$stage ${e.javaClass.simpleName}: ${e.message}")
+                        whiteState=tracker.missingScene()
                         callback(null,sw,sh)
                     }
                 }
@@ -162,7 +172,7 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val trace
             requests++
             trace.add("reader.scan req=$requests pendente_anterior=${request!=null} | "+readerStats())
             lastDiagnostic="Aguardando frame";request=callback;copied=onCopied;pendingMask=mask;readyAt=android.os.SystemClock.elapsedRealtime()+320
-            worker.postDelayed({if(request===callback){trace.add("reader.timeout req=$requests | "+readerStats());request=null;copied=null;pendingMask=null;lastDiagnostic="Timeout: nenhum frame disponível após solicitação";callback(null,0,0)}},2500)
+            worker.postDelayed({if(request===callback){trace.add("reader.timeout req=$requests | "+readerStats());request=null;copied=null;pendingMask=null;lastDiagnostic="Timeout: nenhum frame disponível após solicitação";whiteState=tracker.missingScene();callback(null,0,0)}},2500)
         }
         if(!posted)trace.add("reader.scan falha: Handler.post=false")
     }

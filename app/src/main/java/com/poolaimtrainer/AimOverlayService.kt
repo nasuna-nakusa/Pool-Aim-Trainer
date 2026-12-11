@@ -83,7 +83,7 @@ class AimOverlayService: Service() {
         appendLine("Ângulo do modelo: "+if(angleSource=="não confirmado")"N/D" else String.format(java.util.Locale.ROOT,"%.2f",angle))
     }.trimEnd()
     private val repeatScan=object:Runnable {
-        override fun run(){if(continuous && !stopped){if(!scanning && !busy)scan();handler.postDelayed(this,3000)}}
+        override fun run(){if(continuous && !stopped){if(!scanning && !busy)scan();handler.postDelayed(this,750)}}
     }
     override fun onBind(intent:Intent?) = null
     override fun onStartCommand(intent:Intent?, flags:Int,startId:Int):Int {
@@ -133,7 +133,7 @@ class AimOverlayService: Service() {
         val extra=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;visibility=View.GONE}
         modeButton=button("Jogar"){setEditing(!editing)}
         row.addView(modeButton)
-        row.addView(button("Detectar"){scan()})
+        row.addView(button("Detectar"){if(capture!=null&&!continuous){continuous=true;handler.removeCallbacks(repeatScan);handler.post(repeatScan)}else scan()})
         row.addView(button("Menu"){extra.visibility=if(extra.visibility==View.VISIBLE) View.GONE else View.VISIBLE})
         row.addView(button("Fechar"){stopSelf()})
         expanded.addView(row)
@@ -185,7 +185,7 @@ class AimOverlayService: Service() {
         title.setOnTouchListener(drag);bubble.setOnTouchListener(drag)
     }
     private fun values(){status.text="Força "+(power*100).roundToInt()+"% | efeito "+(spin*100).roundToInt()+"%"}
-    private fun setMode(next:String,hint:String){if(busy)return;mode=next;setEditing(true);status.text=hint}
+    private fun setMode(next:String,hint:String){if(busy||scanning)return;continuous=false;handler.removeCallbacks(repeatScan);mode=next;setEditing(true);status.text=hint}
     private fun resetTable(reason:String="Solicitação manual"){angleSource="não confirmado";resetReason=reason;tableDisplayKey=null;lastReport=null;first=null;table=null;balls=emptyList();kinds=emptyMap();lastVision=null;changed();setMode("calibrate","Marque os 2 cantos opostos do campo.")}
     private fun setEditing(value:Boolean){
         editing=value
@@ -215,7 +215,7 @@ class AimOverlayService: Service() {
         busy=true;routes=emptyList();prediction=null;angleSource="não confirmado";board.invalidate()
         status.text="Calculando rota…"
         val snapshot=balls;val effect=spin;val token=++generation
-        val allowed=if(kinds.isEmpty())null else kinds.filterValues{if(group==null)it==BallKind.SOLID||it==BallKind.STRIPE else it==group}.keys
+        val allowed=if(kinds.keys.none{it!=0})null else kinds.filterValues{if(group==null)it==BallKind.SOLID||it==BallKind.STRIPE else it==group}.keys
         executor.execute {
             val start=SystemClock.elapsedRealtime()
             val result=runCatching{RoutePlanner.calculateFullRoute(snapshot,effect,allowed)}.getOrDefault(emptyList())
@@ -239,7 +239,7 @@ class AimOverlayService: Service() {
         setEditing(false)
         board.visibility=View.INVISIBLE
         panel.visibility=View.INVISIBLE
-        session.scan{result,w,h->handler.post{
+        session.scan(onCopied={handler.post{if(!stopped){board.visibility=View.VISIBLE;panel.visibility=View.VISIBLE}}}){result,w,h->handler.post{
             if(stopped)return@post
             scanning=false;board.visibility=View.VISIBLE;panel.visibility=View.VISIBLE
             if(result==null || w<=0 || h<=0){
@@ -254,12 +254,11 @@ class AimOverlayService: Service() {
             val white=result.balls.filter{it.kind==BallKind.WHITE}
             lastScanSummary="Frame ${w}x${h} | mesa=${result.right-result.left}x${result.bottom-result.top} | candidatos=${result.balls.size} | "+BallKind.values().joinToString { k->"$k=${result.balls.count{it.kind==k}}" }+" | "+result.diagnostics
             if(white.size!=1){
-                continuous=false;handler.removeCallbacks(repeatScan)
                 val candidates=result.balls.take(15)
                 balls=candidates.mapIndexed{i,b->Ball(i+1,PoolPhysics.clamp(Vec(b.x*PoolPhysics.WIDTH,b.y*PoolPhysics.HEIGHT)))}
                 kinds=candidates.mapIndexed{i,b->i+1 to b.kind}.toMap()
                 lastVision=null;prediction=null;board.invalidate()
-                status.text="Branca não confirmada (${white.size}); use Menu > Branca no treino."
+                status.text="Estabilizando tipos | branca: ${white.size} | ${result.balls.size} objetos"
                 return@post
             }
             mode="aim"
@@ -267,11 +266,11 @@ class AimOverlayService: Service() {
             balls=ordered.mapIndexed{i,b->Ball(i,PoolPhysics.clamp(Vec(b.x*PoolPhysics.WIDTH,b.y*PoolPhysics.HEIGHT)))}
             kinds=ordered.mapIndexed{i,b->i to b.kind}.toMap()
             val prev=lastVision;lastVision=balls
-            val stable=prev!=null && prev.size==balls.size && balls.all{b->prev.any{(it.id==0)==(b.id==0) && (it.p-b.p).length()<5}}
+            val unmatched=prev?.toMutableList()?:mutableListOf();val stable=prev!=null&&prev.size==balls.size&&balls.all{b->val i=unmatched.indexOfFirst{(it.id==0)==(b.id==0)&&(it.p-b.p).length()<5};if(i>=0){unmatched.removeAt(i);true}else false}
             val solids=kinds.values.count{it==BallKind.SOLID};val stripes=kinds.values.count{it==BallKind.STRIPE}
             val consistent=solids<=7&&stripes<=7&&kinds.values.count{it==BallKind.BLACK}<=1
             status.text="Detectadas: "+balls.size+if(!consistent)" | tipos incertos" else " | "+(group?.name?:"Grupo incerto")
-            if(consistent&&(!continuous||stable))autoAim()else board.invalidate()
+            if(consistent&&(!continuous||stable)&&(solids+stripes>0||group==BallKind.BLACK))autoAim()else board.invalidate()
         }}
     }
     private fun tap(p:PointF){

@@ -3,8 +3,9 @@ package com.poolaimtrainer
 import kotlin.math.*
 
 enum class BallKind { WHITE, BLACK, SOLID, STRIPE, UNKNOWN }
-data class ScreenBall(val x:Double,val y:Double,val kind:BallKind)
-data class ScreenTable(val left:Int,val top:Int,val right:Int,val bottom:Int,val balls:List<ScreenBall>,val diagnostics:String="")
+data class ScreenBall(val x:Double,val y:Double,val kind:BallKind,val confidence:Double=0.0,val tentative:Boolean=false)
+data class ScreenTable(val left:Int,val top:Int,val right:Int,val bottom:Int,val balls:List<ScreenBall>,val diagnostics:String="",val tentative:List<ScreenBall> = emptyList())
+class TableCache { internal var table:ScreenTable?=null;internal var felt=-1;internal var w=0;internal var h=0;internal var frames=0;fun reset(){table=null;felt=-1;w=0;h=0;frames=0} }
 /** Local heuristic for flat, overhead, uniformly colored pool tables. No network. */
 object TableVision {
     private fun rgb(c:Int)=intArrayOf((c ushr 16) and 255,(c ushr 8) and 255,c and 255)
@@ -16,22 +17,24 @@ object TableVision {
         return (((h+360.0)%360)/20).toInt()
     }
     private fun near(a:Int,b:Int):Boolean=a>=0 && b>=0 && min(abs(a-b),18-abs(a-b))<=1
-    fun classify(pixels:IntArray):BallKind {
-        if(pixels.isEmpty())return BallKind.UNKNOWN
+    fun classify(pixels:IntArray):BallKind=classifyEvidence(pixels).first
+    private fun classifyEvidence(pixels:IntArray):Pair<BallKind,Double>{
+        if(pixels.isEmpty())return BallKind.UNKNOWN to 0.0
         var white=0;var black=0;var chromatic=0
         for(c in pixels){
-            val (r,g,b)=rgb(c);val hi=max(r,max(g,b));val lo=min(r,min(g,b))
-            if(lo>145 && hi-lo<65)white++
-            else if(hi<75)black++
-            else if(hi-lo>40 && hi>85)chromatic++
+            val r=(c ushr 16) and 255;val g=(c ushr 8) and 255;val b=c and 255
+            val hi=max(r,max(g,b));val lo=min(r,min(g,b));val delta=hi-lo
+            if(lo>145&&delta<65)white++
+            else if(hi<40&&delta*255<=80*hi)black++
+            else if(delta>40&&hi>85)chromatic++
         }
-        val n=pixels.size.toDouble()
-        return when {
-            white/n>0.72 && chromatic/n<0.18 -> BallKind.WHITE
-            black/n>0.60 -> BallKind.BLACK
-            white/n>=0.20 && chromatic/n>=0.18 -> BallKind.STRIPE
-            chromatic/n>=0.48 -> BallKind.SOLID
-            else -> BallKind.UNKNOWN
+        val n=pixels.size.toDouble();val w=white/n;val k=black/n;val col=chromatic/n
+        return when{
+            w>.72&&col<.18->BallKind.WHITE to w
+            k>.60->BallKind.BLACK to k
+            w>.40&&col>=.18->BallKind.STRIPE to min(1.0,w+col)
+            w<.20&&col>=.48->BallKind.SOLID to col
+            else->BallKind.UNKNOWN to 0.0
         }
     }
     // Remove narrow connections before computing connected components.
@@ -50,15 +53,29 @@ object TableVision {
         }
         return opened
     }
-    fun detect(w:Int,h:Int,pixels:IntArray,report:(String)->Unit={}):ScreenTable? {
+    fun detect(w:Int,h:Int,pixels:IntArray,cache:TableCache?=null,report:(String)->Unit={}):ScreenTable? {
         report("validar_frame")
         if(w<160 || h<100 || pixels.size!=w*h)return null
+        var selected:ScreenTable?=null
+        var felt=-1
+        var cacheHit=false
+        if(cache!=null){
+            if(cache.w!=w||cache.h!=h)cache.reset()
+            val old=cache.table
+            if(old!=null&&cache.frames<10){
+                var matching=0;var samples=0
+                val dx=max(4,(old.right-old.left)/12);val dy=max(4,(old.bottom-old.top)/8)
+                for(y in old.top+dy until old.bottom-dy step dy)for(x in old.left+dx until old.right-dx step dx){samples++;if(near(hue(pixels[y*w+x]),cache.felt))matching++}
+                if(samples>0&&matching*100>=samples*60){selected=old;felt=cache.felt;cacheHit=true;cache.frames++}
+            }
+        }
+        if(selected==null){
         report("histograma_feltro")
         val step=max(2,w/240);val gw=w/step;val gh=h/step
         val grid=IntArray(gw*gh){i->hue(pixels[(i/gw*step)*w+i%gw*step])}
         val counts=IntArray(18)
         for(y in gh/5 until gh*4/5)for(x in gw/8 until gw*7/8){val k=grid[y*gw+x];if(k>=0)counts[k]++}
-        var best:ScreenTable?=null;var bestScore=0.0;var felt=-1
+        var best:ScreenTable?=null;var bestScore=0.0
         var examined=0;var rejectedDimensions=0;var rejectedRatio=0;var rejectedFill=0
         var largestArea=0;var largestInfo="nenhum"
         report("componentes_mesa")
@@ -85,7 +102,11 @@ object TableVision {
                 if(score>bestScore){bestScore=score;felt=k;best=ScreenTable(x0*step,y0*step,min(w-1,(x1+1)*step),min(h-1,(y1+1)*step),emptyList())}
             }
         }
-        val t=best?:run{report("mesa_sem_candidato | examinados=$examined | rejeitados_dimensao=$rejectedDimensions | rejeitados_proporcao=$rejectedRatio | rejeitados_preenchimento=$rejectedFill | maior=$largestInfo | bins="+counts.indices.sortedByDescending{counts[it]}.take(3).joinToString{ "$it:${counts[it]}" });return null}
+        val found=best?:run{report("mesa_sem_candidato | examinados=$examined | rejeitados_dimensao=$rejectedDimensions | rejeitados_proporcao=$rejectedRatio | rejeitados_preenchimento=$rejectedFill | maior=$largestInfo | bins="+counts.indices.sortedByDescending{counts[it]}.take(3).joinToString{ "$it:${counts[it]}" });return null}
+        selected=found
+        cache?.let{it.table=found;it.felt=felt;it.w=w;it.h=h;it.frames=1}
+        }
+        val t=selected?:return null
         report("mesa_validada")
         val width=t.right-t.left;val height=t.bottom-t.top
         val r=width*0.012; if(r<3)return null
@@ -120,11 +141,11 @@ object TableVision {
             val sample=ArrayList<Int>()
             val rr=min(bw,bh)*0.43
             for(yy in y0..y1)for(xx in x0..x1)if(hypot(xx-cx,yy-cy)<=rr)sample.add(pixels[yy*w+xx])
-            val kind=classify(sample.toIntArray())
-            out.add(ScreenBall((cx-t.left)/width,(cy-t.top)/height,kind))
+            val (kind,confidence)=classifyEvidence(sample.toIntArray())
+            out.add(ScreenBall((cx-t.left)/width,(cy-t.top)/height,kind,confidence))
         }
         val componentAccepted=out.size
-        var circleCount=0;var added=0;var ambiguous=0
+        var circleCount=0;var added=0;var ambiguous=0;val tentative=mutableListOf<ScreenBall>()
         if(out.size<16){
             report("votacao_circular")
             val circles=CircleCandidates.find(w,h,pixels,left,top,right,bottom,r)
@@ -136,15 +157,15 @@ object TableVision {
                 val rr=c.radius*.70
                 for(y in c.y-c.radius..c.y+c.radius)for(x in c.x-c.radius..c.x+c.radius)if(hypot((x-c.x).toDouble(),(y-c.y).toDouble())<=rr)sample.add(pixels[y*w+x])
                 if(sample.isEmpty())continue
-                val kind=classify(sample.toIntArray())
-                // A matching interior can be felt inside a drawn ring rather than a physical object.
-                if(sample.count{near(hue(it),felt)}>.75*sample.size){ambiguous++;continue}
-                out.add(ScreenBall((c.x-t.left).toDouble()/width,(c.y-t.top).toDouble()/height,kind));added++
+                val (kind,confidence)=classifyEvidence(sample.toIntArray())
+                val candidate=ScreenBall((c.x-t.left).toDouble()/width,(c.y-t.top).toDouble()/height,kind,confidence)
+                if(sample.count{near(hue(it),felt)}>.75*sample.size){ambiguous++;tentative.add(candidate.copy(kind=BallKind.UNKNOWN,confidence=0.0,tentative=true));continue}
+                out.add(candidate);added++
                 if(out.size>=16)break
             }
         }
         val invalidGroup=out.count{it.kind==BallKind.SOLID}>7||out.count{it.kind==BallKind.STRIPE}>7||out.count{it.kind==BallKind.BLACK}>1
         report("concluido")
-        return t.copy(balls=out.take(16),diagnostics="felt_bin=$felt | opening_radius=$kernelRadius | components=$components | rejected_size=$rejectedSize | rejected_shape=$rejectedShape | rejected_pocket=$rejectedPocket | component_accepted=$componentAccepted | circle_candidates=$circleCount | circle_added=$added | circle_ambiguous=$ambiguous | accepted=${out.size} | classificacao_consistente=${!invalidGroup}")
+        return t.copy(balls=out.take(16),tentative=tentative.take(16),diagnostics="cache_mesa=$cacheHit | felt_bin=$felt | opening_radius=$kernelRadius | components=$components | rejected_size=$rejectedSize | rejected_shape=$rejectedShape | rejected_pocket=$rejectedPocket | component_accepted=$componentAccepted | circle_candidates=$circleCount | circle_added=$added | circle_ambiguous=$ambiguous | accepted=${out.size} | classificacao_consistente=${!invalidGroup}")
     }
 }

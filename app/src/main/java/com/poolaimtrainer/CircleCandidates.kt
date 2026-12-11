@@ -18,7 +18,7 @@ internal object CircleCandidates {
         for(y in t until b)for(x in l until r){
             val i=y*w+x
             var dx=0;var dy=0;var best=0
-            for(shift in intArrayOf(0,8,16)){
+            for(shift in 0..16 step 8){
                 val xx=((pixels[i+1] ushr shift) and 255)-((pixels[i-1] ushr shift) and 255)
                 val yy=((pixels[i+w] ushr shift) and 255)-((pixels[i-w] ushr shift) and 255)
                 val q=xx*xx+yy*yy
@@ -28,7 +28,7 @@ internal object CircleCandidates {
             val m=sqrt(best.toFloat());strength[i]=m;gx[i]=dx/m;gy[i]=dy/m
             for(rad in lo..hi)for(sign in -1..1 step 2){
                 val xx=(x+sign*rad*gx[i]).roundToInt();val yy=(y+sign*rad*gy[i]).roundToInt()
-                if(xx>=l+rad+2&&xx<r-rad-2&&yy>=t+rad+2&&yy<b-rad-2)accum[rad-lo][yy*w+xx]++
+                if(xx>=l+rad+2&&xx<r-rad-2&&yy>=t+rad+2&&yy<b-rad-2){val votes=accum[rad-lo];for(dy in -1..1){val j=(yy+dy)*w+xx;votes[j-1]++;votes[j]++;votes[j+1]++}}
             }
         }
         val dirs=List(24){i->val a=i*2*PI/24;cos(a) to sin(a)}
@@ -36,8 +36,7 @@ internal object CircleCandidates {
         for(y in t+lo+2 until b-lo-2)for(x in l+lo+2 until r-lo-2){
             for(radius in lo..hi){
             val votes=accum[radius-lo]
-            var v=0
-            for(dy in -1..1)for(dx in -1..1)v+=votes[(y+dy)*w+x+dx]
+            val v=votes[y*w+x]
             if(v<8||x-radius-1<l||x+radius+1>=r||y-radius-1<t||y+radius+1>=b)continue
             var hits=0
             for((cx,sy) in dirs){

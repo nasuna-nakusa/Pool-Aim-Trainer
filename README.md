@@ -33,7 +33,7 @@ Alguns apps bloqueiam sobreposições; não há tentativa de contornar essa prot
 
 ## Instalação
 1. Abra a aba Actions do repositório e selecione uma execução bem-sucedida de Pool Aim Pro (legado).
-2. Baixe o artefato Pool-Aim-Pro-1.3.5-legacy (ZIP), extraia Pool-Aim-Pro-1.3.5-legacy.apk e instale no Android.
+2. Baixe o artefato Pool-Aim-Pro-1.4.0-legacy (ZIP), extraia Pool-Aim-Pro-1.4.0-legacy.apk e instale no Android.
 3. O APK é de desenvolvimento, assinado com chave debug; não é uma publicação na Play Store.
 
 ## Desenvolvimento
@@ -62,3 +62,6 @@ Distingue exceções internas de ausência de candidatos e timeout de captura. R
 
 ## 1.3.5 (legado)
 Distingue ângulo manual, plano simulado e leitura de uma linha visual contínua. A análise de uma imagem não reutiliza o ângulo anterior quando não há guia confiável. Registra comprimento, cobertura e consistência da classificação. O modelo físico e a identificação de bolas ainda são aproximados; não confirma força, efeito ou sincronização em tempo real. Testes sintéticos de linha para a esquerda e ausência de linha.
+
+## 1.4.0 — Pool Aim Pro
+Motor original Kotlin, sem JNI: planejamento independente de mira visual, até quatro rotas verificadas por simulação e busca de uma tabela, painel minimizável de 56dp, posição persistida, cache de mesa com revalidação, captura e visão em workers separados com fila limitada, votação circular otimizada, classificação temporal com seis votos em dez e diagnóstico por etapa. Grupo selecionado manualmente; não é inferido só pela saída de uma bola. Candidatos ambíguos persistentes permanecem UNKNOWN até evidência suficiente. Física aproximada, meta de 100ms não verificada em dispositivo. O processamento já era em 960x432; o painel fica brevemente oculto antes de uma captura limpa, sem necessidade de recortar a sua área. Testes de rota, rastreamento e cache no CI.

@@ -3,7 +3,7 @@ package com.poolaimtrainer
 import kotlin.math.*
 
 enum class BallKind { WHITE, BLACK, SOLID, STRIPE, UNKNOWN }
-data class ScreenBall(val x:Double,val y:Double,val kind:BallKind,val confidence:Double=0.0,val tentative:Boolean=false,val neutral:Double=0.0,val brightness:Double=0.0)
+data class ScreenBall(val x:Double,val y:Double,val kind:BallKind,val confidence:Double=0.0,val tentative:Boolean=false,val neutral:Double=0.0,val brightness:Double=0.0,val outerWhite:Double=-1.0,val radius:Double=0.0)
 data class ScreenTable(val left:Int,val top:Int,val right:Int,val bottom:Int,val balls:List<ScreenBall>,val diagnostics:String="",val tentative:List<ScreenBall> = emptyList(),val whiteSource:String="perdida",val whiteMissed:Int=0,val consistent:Boolean=false,val aimAngle:Double?=null,val aimMillis:Double=0.0)
 class TableCache { internal var table:ScreenTable?=null;internal var felt=-1;internal var w=0;internal var h=0;internal var frames=0;fun reset(){table=null;felt=-1;w=0;h=0;frames=0} }
 /** Local heuristic for flat, overhead, uniformly colored pool tables. No network. */
@@ -38,8 +38,11 @@ object TableVision {
         }
     }
     // Preserve the original classifier; only attach evidence used by the independent tracker.
-    private fun observation(sample:IntArray,x:Double,y:Double):ScreenBall {
-        val (kind,confidence)=classifyEvidence(sample)
+    private fun observation(sample:IntArray,x:Double,y:Double,pixels:IntArray,w:Int,cx:Double,cy:Double,radius:Double):ScreenBall {
+        val (baseKind,baseConfidence)=classifyEvidence(sample)
+        val evidence=ringEvidence(pixels,w,cx,cy,radius)
+        val kind=if(baseKind==BallKind.WHITE||baseKind==BallKind.BLACK)baseKind else evidence.first
+        val confidence=if(kind==baseKind)baseConfidence else if(kind==BallKind.UNKNOWN)0.0 else .65
         var neutral=0;var sum=0L
         for(c in sample){
             val r=(c ushr 16) and 255;val g=(c ushr 8) and 255;val b=c and 255
@@ -48,7 +51,29 @@ object TableVision {
             sum+=hi
         }
         val n=sample.size.coerceAtLeast(1).toDouble()
-        return ScreenBall(x,y,kind,confidence,neutral=neutral/n,brightness=sum/n)
+        return ScreenBall(x,y,kind,confidence,neutral=neutral/n,brightness=sum/n,outerWhite=evidence.second,radius=radius)
+    }
+    // SUPOSIÇÃO: the detected radius approximates the visible disk; sample only its interior.
+    internal fun ringEvidence(pixels:IntArray,w:Int,cx:Double,cy:Double,radius:Double):Pair<BallKind,Double>{
+        if(w<=0||radius<2||pixels.size%w!=0)return BallKind.UNKNOWN to -1.0
+        val h=pixels.size/w
+        val totals=IntArray(3);val whites=IntArray(3);val hues=Array(3){IntArray(18)}
+        for(y in max(0,floor(cy-radius).toInt())..min(h-1,ceil(cy+radius).toInt()))for(x in max(0,floor(cx-radius).toInt())..min(w-1,ceil(cx+radius).toInt())){
+            val d=hypot(x-cx,y-cy)/radius
+            if(d>1.0)continue
+            val ring=if(d>=.75)0 else if(d>=.40)1 else 2
+            val c=pixels[y*w+x];val rr=(c ushr 16) and 255;val g=(c ushr 8) and 255;val b=c and 255
+            val hi=max(rr,max(g,b));val lo=min(rr,min(g,b))
+            totals[ring]++
+            if(lo>145&&hi-lo<65)whites[ring]++
+            val k=hue(c);if(k>=0)hues[ring][k]++
+        }
+        if(totals.any{it==0})return BallKind.UNKNOWN to -1.0
+        val outer=whites[0].toDouble()/totals[0]
+        val dominant=(0..17).maxByOrNull{k->hues[1][k]+hues[2][k]}?:0
+        val chromatic=(hues[1][dominant]+hues[2][dominant]).toDouble()/(totals[1]+totals[2])
+        val kind=when{chromatic<.20->BallKind.UNKNOWN;outer>.40->BallKind.STRIPE;outer<.20->BallKind.SOLID;else->BallKind.UNKNOWN}
+        return kind to outer
     }
     // Remove narrow connections before computing connected components.
     private fun openMask(mask:BooleanArray,w:Int,h:Int,left:Int,top:Int,right:Int,bottom:Int,radius:Int):BooleanArray {
@@ -154,7 +179,7 @@ object TableVision {
             val sample=ArrayList<Int>()
             val rr=min(bw,bh)*0.43
             for(yy in y0..y1)for(xx in x0..x1)if(hypot(xx-cx,yy-cy)<=rr)sample.add(pixels[yy*w+xx])
-            out.add(observation(sample.toIntArray(),(cx-t.left)/width,(cy-t.top)/height))
+            out.add(observation(sample.toIntArray(),(cx-t.left)/width,(cy-t.top)/height,pixels,w,cx,cy,min(bw,bh)*.5))
         }
         val componentAccepted=out.size
         var circleCount=0;var added=0;var ambiguous=0;val tentative=mutableListOf<ScreenBall>()
@@ -169,7 +194,7 @@ object TableVision {
                 val rr=c.radius*.70
                 for(y in c.y-c.radius..c.y+c.radius)for(x in c.x-c.radius..c.x+c.radius)if(hypot((x-c.x).toDouble(),(y-c.y).toDouble())<=rr)sample.add(pixels[y*w+x])
                 if(sample.isEmpty())continue
-                val candidate=observation(sample.toIntArray(),(c.x-t.left).toDouble()/width,(c.y-t.top).toDouble()/height)
+                val candidate=observation(sample.toIntArray(),(c.x-t.left).toDouble()/width,(c.y-t.top).toDouble()/height,pixels,w,c.x.toDouble(),c.y.toDouble(),c.radius.toDouble())
                 if(sample.count{near(hue(it),felt)}>.75*sample.size){ambiguous++;tentative.add(candidate.copy(kind=BallKind.UNKNOWN,confidence=0.0,tentative=true));continue}
                 out.add(candidate);added++
                 if(out.size>=16)break

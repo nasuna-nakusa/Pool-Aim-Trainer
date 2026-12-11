@@ -38,18 +38,16 @@ class BallTracker {
             usedTracks.add(e.track);usedObs.add(e.observation)
             val t=tracks[e.track];val b=observations[e.observation]
             t.consecutive=if(t.missed==0)t.consecutive+1 else 1
-            if(t.missed>0){t.history.clear();t.confirmed=BallKind.UNKNOWN}
+            if(t.missed>0)t.history.clear()
             t.missed=0;t.ball=b;t.history.addLast(b.kind)
-            while(t.history.size>6)t.history.removeFirst()
-            val hist=t.history.toList();val recent=hist.takeLast(5)
-            val colors=recent.filter{it==BallKind.SOLID||it==BallKind.STRIPE}
-            val alternating=colors.size==5&&colors.zipWithNext().count{it.first!=it.second}>=3
+            while(t.history.size>10)t.history.removeFirst()
+            val hist=t.history.toList()
+            val colors=hist.filter{it==BallKind.SOLID||it==BallKind.STRIPE}
+            val alternating=colors.size>=4&&colors.zipWithNext().count{it.first!=it.second}>=3
             val majority=hist.filter{it!=BallKind.UNKNOWN}.groupingBy{it}.eachCount().maxByOrNull{it.value}
-            val colorVote=colors.groupingBy{it}.eachCount().maxByOrNull{it.value}
             if(alternating){t.confirmed=BallKind.UNKNOWN;t.ambiguous++}
-            else if(majority!=null&&majority.value>=4){t.confirmed=majority.key;t.ambiguous=0}
-            else if(recent.size==5&&colorVote!=null&&colorVote.value>=3){t.confirmed=colorVote.key;t.ambiguous=0}
-            else if(t.confirmed==BallKind.UNKNOWN||b.kind!=t.confirmed)t.ambiguous++
+            else if(majority!=null&&majority.value>=6){t.confirmed=majority.key;t.ambiguous=0}
+            else if(t.confirmed==BallKind.UNKNOWN||(b.kind!=BallKind.UNKNOWN&&b.kind!=t.confirmed))t.ambiguous++
             else t.ambiguous=0
         }
         tracks.forEachIndexed{i,t->if(i !in usedTracks){t.missed++;t.consecutive=0}}
@@ -68,6 +66,7 @@ class BallTracker {
         val consistent=cue!=null&&cueMisses==0&&unknown<3&&visible.none{it.ambiguous>=10}
         val rawCounts=BallKind.values().joinToString{kind->"$kind=${scene.balls.count{it.kind==kind}}"}
         val stableCounts=BallKind.values().joinToString{kind->"$kind=${ordered.count{it.kind==kind}}"}
-        return scene.copy(balls=ordered,tentative=emptyList(),whiteSource=source,whiteMissed=cueMisses,consistent=consistent,diagnostics=scene.diagnostics+" | raw[$rawCounts] | voto[$stableCounts] | rastros=${tracks.size} | historico_max=${visible.maxOfOrNull{it.history.size}?:0} | duplicadas_black=${(blacks.size-1).coerceAtLeast(0)} | ambiguas_persistentes=${visible.count{it.ambiguous>=10}} | branca_fonte=$source | branca_ausente_frames=$cueMisses | classificacao_consistente=$consistent")
+        val details=visible.take(16).mapIndexed{i,t->"#${i+1} raw=${t.ball.kind}, voto=${t.confirmed}, anel_ext=${if(t.ball.outerWhite<0) "N/D" else (100*t.ball.outerWhite).roundToInt().toString()+"%"}, raio=${String.format(java.util.Locale.ROOT,"%.1f",t.ball.radius)}"}.joinToString(" ; ")
+        return scene.copy(balls=ordered,tentative=emptyList(),whiteSource=source,whiteMissed=cueMisses,consistent=consistent,diagnostics=scene.diagnostics+" | raw[$rawCounts] | voto[$stableCounts] | rastros=${tracks.size} | historico_max=${visible.maxOfOrNull{it.history.size}?:0} | duplicadas_black=${(blacks.size-1).coerceAtLeast(0)} | ambiguas_persistentes=${visible.count{it.ambiguous>=10}} | branca_fonte=$source | branca_ausente_frames=$cueMisses | classificacao_consistente=$consistent | por_bola=[$details]")
     }
 }

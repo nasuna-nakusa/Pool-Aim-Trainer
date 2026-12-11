@@ -33,7 +33,7 @@ Alguns apps bloqueiam sobreposições; não há tentativa de contornar essa prot
 
 ## Instalação
 1. Abra a aba Actions do repositório e selecione uma execução bem-sucedida de Pool Aim Pro (legado).
-2. Baixe o artefato Pool-Aim-Pro-1.3.4-legacy (ZIP), extraia Pool-Aim-Pro-1.3.4-legacy.apk e instale no Android.
+2. Baixe o artefato Pool-Aim-Pro-1.3.5-legacy (ZIP), extraia Pool-Aim-Pro-1.3.5-legacy.apk e instale no Android.
 3. O APK é de desenvolvimento, assinado com chave debug; não é uma publicação na Play Store.
 
 ## Desenvolvimento
@@ -59,3 +59,6 @@ Adiciona votação circular por gradientes independente das dimensões dos compo
 
 ## 1.3.4 (legado)
 Distingue exceções internas de ausência de candidatos e timeout de captura. Relatório textual informa estágio, exceção, dimensões/stride, brilho amostrado, tempo e motivos de rejeição da mesa. Não salva imagens. Não altera filtros de reconhecimento.
+
+## 1.3.5 (legado)
+Distingue ângulo manual, plano simulado e leitura de uma linha visual contínua. A análise de uma imagem não reutiliza o ângulo anterior quando não há guia confiável. Registra comprimento, cobertura e consistência da classificação. O modelo físico e a identificação de bolas ainda são aproximados; não confirma força, efeito ou sincronização em tempo real. Testes sintéticos de linha para a esquerda e ausência de linha.

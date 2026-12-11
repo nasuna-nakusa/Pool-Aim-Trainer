@@ -4,7 +4,7 @@ import kotlin.math.*
 
 enum class BallKind { WHITE, BLACK, SOLID, STRIPE, UNKNOWN }
 data class ScreenBall(val x:Double,val y:Double,val kind:BallKind)
-data class ScreenTable(val left:Int,val top:Int,val right:Int,val bottom:Int,val balls:List<ScreenBall>,val diagnostics:String="")
+data class ScreenTable(val left:Int,val top:Int,val right:Int,val bottom:Int,val balls:List<ScreenBall>,val diagnostics:String="",val guideAngle:Double?=null)
 /** Local heuristic for flat, overhead, uniformly colored pool tables. No network. */
 object TableVision {
     private fun rgb(c:Int)=intArrayOf((c ushr 16) and 255,(c ushr 8) and 255,c and 255)
@@ -143,7 +143,13 @@ object TableVision {
                 if(out.size>=16)break
             }
         }
+        report("direcao_visual")
+        val white=out.filter{it.kind==BallKind.WHITE}.singleOrNull()
+        val reading=white?.let{GuideDirection.read(w,h,pixels,t.left+it.x*width,t.top+it.y*height,r,left,top,right,bottom)}
+        val modelAngle=reading?.let{val a=Math.toRadians(it.degrees);Math.toDegrees(atan2(sin(a)*500.0/height,cos(a)*1000.0/width))}
+        val guideInfo=reading?.let{" | guia_visual=${it.degrees.roundToInt()}deg | guia_px=${it.length} | cobertura=${(it.coverage*100).roundToInt()}%"}?:" | guia_visual=indisponivel"
+        val invalidGroup=out.count{it.kind==BallKind.SOLID}>7||out.count{it.kind==BallKind.STRIPE}>7||out.count{it.kind==BallKind.BLACK}>1
         report("concluido")
-        return t.copy(balls=out.take(16),diagnostics="felt_bin=$felt | opening_radius=$kernelRadius | components=$components | rejected_size=$rejectedSize | rejected_shape=$rejectedShape | rejected_pocket=$rejectedPocket | component_accepted=$componentAccepted | circle_candidates=$circleCount | circle_added=$added | circle_ambiguous=$ambiguous | accepted=${out.size}")
+        return t.copy(balls=out.take(16),guideAngle=modelAngle,diagnostics="felt_bin=$felt | opening_radius=$kernelRadius | components=$components | rejected_size=$rejectedSize | rejected_shape=$rejectedShape | rejected_pocket=$rejectedPocket | component_accepted=$componentAccepted | circle_candidates=$circleCount | circle_added=$added | circle_ambiguous=$ambiguous | accepted=${out.size} | classificacao_consistente=${!invalidGroup}"+guideInfo)
     }
 }

@@ -46,4 +46,14 @@ class TableVisionTest {
         assertTrue(stages.last().startsWith("mesa_sem_candidato"))
         assertTrue(stages.last().contains("rejeitados_dimensao="))
     }
+    @Test fun readsLeftwardGuideRatherThanDefaultRightward(){
+        val w=500;val h=250;val p=IntArray(w*h){0xff087b48.toInt()}
+        for(x in 70..390)for(y in 124..126)p[y*w+x]=0xffeeeeee.toInt()
+        val guide=requireNotNull(GuideDirection.read(w,h,p,400.0,125.0,8.0,10,10,490,240))
+        assertTrue("angle="+guide.degrees,kotlin.math.abs(guide.degrees-180.0)<2)
+    }
+    @Test fun doesNotInventDirectionWithoutGuide(){
+        val w=500;val h=250;val p=IntArray(w*h){0xff087b48.toInt()}
+        assertNull(GuideDirection.read(w,h,p,400.0,125.0,8.0,10,10,490,240))
+    }
 }

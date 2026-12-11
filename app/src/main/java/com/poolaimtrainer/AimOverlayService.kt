@@ -28,6 +28,7 @@ class AimOverlayService: Service() {
     private var table: RectF?=null
     private var balls=listOf<Ball>()
     private var angle=0.0
+    private var angleSource="não confirmado"
     private var power=0.65
     private var spin=0.0
     private var prediction:Prediction?=null
@@ -55,7 +56,7 @@ class AimOverlayService: Service() {
         return "${m.widthPixels}x${m.heightPixels}/$rotation"
     }
     private fun diagnostic():String=buildString{
-        appendLine("Pool Aim Pro 1.3.4 — Diagnóstico")
+        appendLine("Pool Aim Pro 1.3.5 — Diagnóstico")
         appendLine("Pacote: "+packageName)
         appendLine("Android: "+Build.VERSION.RELEASE+" / API "+Build.VERSION.SDK_INT)
         appendLine("Dispositivo: "+Build.MODEL)
@@ -71,6 +72,8 @@ class AimOverlayService: Service() {
         appendLine("Bolas armazenadas: "+balls.size)
         appendLine("Branca confirmada: "+balls.any{it.id==0})
         appendLine("Modo: "+mode)
+        appendLine("Origem do ângulo: "+angleSource)
+        appendLine("Ângulo do modelo: "+if(angleSource=="não confirmado")"N/D" else String.format(java.util.Locale.ROOT,"%.2f",angle))
     }.trimEnd()
     private val repeatScan=object:Runnable {
         override fun run(){if(continuous && !stopped){if(!scanning && !busy)scan();handler.postDelayed(this,3000)}}
@@ -114,7 +117,7 @@ class AimOverlayService: Service() {
     private fun createPanel(){
         panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(9),dp(8),dp(9),dp(8));background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(14).toFloat();setColor(0xF0182521.toInt())}}
         status=TextView(this).apply{setTextColor(Color.WHITE);textSize=11f;text=if(capture!=null)"Abra a mesa e toque Detectar." else "Abra a mesa; marque os 2 cantos."}
-        val title=TextView(this).apply{text="POOL AIM PRO  •  1.3.4";textSize=14f;setTextColor(0xFF86EFAC.toInt());setPadding(dp(4),dp(2),dp(4),dp(6))}
+        val title=TextView(this).apply{text="POOL AIM PRO  •  1.3.5";textSize=14f;setTextColor(0xFF86EFAC.toInt());setPadding(dp(4),dp(2),dp(4),dp(6))}
         panel.addView(title);panel.addView(status)
         val row=LinearLayout(this)
         val extra=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;visibility=View.GONE}
@@ -166,7 +169,7 @@ class AimOverlayService: Service() {
     }
     private fun values(){status.text="Força "+(power*100).roundToInt()+"% | efeito "+(spin*100).roundToInt()+"%"}
     private fun setMode(next:String,hint:String){if(busy)return;mode=next;setEditing(true);status.text=hint}
-    private fun resetTable(reason:String="Solicitação manual"){resetReason=reason;tableDisplayKey=null;lastReport=null;first=null;table=null;balls=emptyList();kinds=emptyMap();lastVision=null;changed();setMode("calibrate","Marque os 2 cantos opostos do campo.")}
+    private fun resetTable(reason:String="Solicitação manual"){angleSource="não confirmado";resetReason=reason;tableDisplayKey=null;lastReport=null;first=null;table=null;balls=emptyList();kinds=emptyMap();lastVision=null;changed();setMode("calibrate","Marque os 2 cantos opostos do campo.")}
     private fun setEditing(value:Boolean){
         editing=value
         params.flags=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or (if(value) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
@@ -177,7 +180,7 @@ class AimOverlayService: Service() {
     private fun changed(){
         generation++
         prediction=null;board.invalidate()
-        if(balls.none{it.id==0} || busy)return
+        if(balls.none{it.id==0} || busy || angleSource=="não confirmado")return
         val token=generation;val snapshot=balls;val a=angle;val p=power;val s=spin
         executor.execute {
             val result=PoolPhysics.predict(snapshot,a,p,s)
@@ -195,7 +198,7 @@ class AimOverlayService: Service() {
                 busy=false
                 if(token!=generation){changed();return@post}
                 if(shot==null)status.text="Nenhuma tacada direta encontrada."
-                else{angle=shot.angle;power=shot.power;status.text="Ângulo "+angle.roundToInt()+"° | força "+(power*100).roundToInt()+"%"}
+                else{angle=shot.angle;angleSource="plano simulado";power=shot.power;status.text="Ângulo "+angle.roundToInt()+"° | força "+(power*100).roundToInt()+"%"}
                 changed()
             }
         }
@@ -206,7 +209,7 @@ class AimOverlayService: Service() {
         scanning=true
         lastReport=null
         scanCount++
-        generation++;prediction=null
+        generation++;prediction=null;angleSource="não confirmado"
         setEditing(false)
         board.visibility=View.INVISIBLE
         panel.visibility=View.INVISIBLE
@@ -240,8 +243,12 @@ class AimOverlayService: Service() {
             val prev=lastVision;lastVision=balls
             val stable=prev!=null && prev.size==balls.size && balls.all{b->prev.any{(it.id==0)==(b.id==0) && (it.p-b.p).length()<5}}
             val solids=kinds.values.count{it==BallKind.SOLID};val stripes=kinds.values.count{it==BallKind.STRIPE}
-            status.text="Detectadas: "+balls.size+" | lisas "+solids+" | listradas "+stripes
-            if(!continuous || stable)changed()else board.invalidate()
+            val guide=result.guideAngle
+            val consistent=solids<=7&&stripes<=7&&kinds.values.count{it==BallKind.BLACK}<=1
+            if(guide!=null){angle=guide;angleSource="guia visual"}
+            val suffix=if(!consistent)" | tipos incertos" else if(guide==null)" | ângulo não confirmado" else " | guia visual"
+            status.text="Detectadas: "+balls.size+suffix
+            if(guide!=null&&(!continuous || stable))changed()else board.invalidate()
         }}
     }
     private fun tap(p:PointF){
@@ -259,7 +266,7 @@ class AimOverlayService: Service() {
         when(mode){
             "cue"->{balls=listOf(Ball(0,pos))+balls.filter{it.id!=0 && (it.p-pos).length()>=2*PoolPhysics.R};kinds=kinds.filterKeys{id->balls.any{it.id==id}}+(0 to BallKind.WHITE);setMode("balls","Marque as bolas-alvo; depois Mirar ou Auto.")}
             "balls"->{if(balls.size<16 && balls.none{(it.p-pos).length()<2*PoolPhysics.R}){val id=(1..15).firstOrNull{i->balls.none{it.id==i}}?:return;balls=balls+Ball(id,pos)}}
-            "aim"->{val cue=balls.firstOrNull{it.id==0}?:return;val d=pos-cue.p;if(d.length()>1)angle=Math.toDegrees(atan2(d.y,d.x));values()}
+            "aim"->{val cue=balls.firstOrNull{it.id==0}?:return;val d=pos-cue.p;if(d.length()>1){angle=Math.toDegrees(atan2(d.y,d.x));angleSource="manual"};values()}
         }
         changed()
     }

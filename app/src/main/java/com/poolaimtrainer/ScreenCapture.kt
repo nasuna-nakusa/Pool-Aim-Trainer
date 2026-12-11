@@ -35,6 +35,7 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val onSto
     @Volatile var droppedFrames=0L
         private set
     private var copied:(()->Unit)?=null
+    private var pendingMask:CaptureMask?=null
     private var width=0
     private var height=0
     private var request:((ScreenTable?,Int,Int)->Unit)?=null
@@ -64,6 +65,7 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val onSto
                 if(callback!=null && android.os.SystemClock.elapsedRealtime()>=readyAt){
                     request=null
                     val onCopied=copied;copied=null
+                    val requestedMask=pendingMask;pendingMask=null
                     var stage="leitura_rgba"
                     var sw=0;var sh=0
                     var details=""
@@ -90,7 +92,10 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val onSto
                         val visionStart=android.os.SystemClock.elapsedRealtime()
                         var visionStage="detector"
                         try {
-                            val raw=TableVision.detect(sw,sh,pixels,cache){step->visionStage=step}
+                            val mask=requestedMask?.takeIf{it.matches(sw,sh)}
+                            mask?.removeDrawing(pixels)
+                            val detected=TableVision.detect(sw,sh,pixels,cache){step->visionStage=step}
+                            val raw=detected?.let{d->if(mask==null)d else d.copy(balls=d.balls.filterNot{mask.heavilyCovered(d,it)},tentative=d.tentative.filterNot{mask.heavilyCovered(d,it)},diagnostics=d.diagnostics+" | overlay_mask_px="+mask.count())}
                             val trackStart=android.os.SystemClock.elapsedRealtime()
                             val result=raw?.let{tracker.update(it)}
                             val trackMs=android.os.SystemClock.elapsedRealtime()-trackStart
@@ -113,17 +118,17 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val onSto
         display?.resize(w,h,density);display?.surface=next.surface
         reader=next;width=w;height=h;old?.close()
     }
-    fun scan(onCopied:()->Unit={},callback:(ScreenTable?,Int,Int)->Unit){
+    fun scan(mask:CaptureMask?=null,onCopied:()->Unit={},callback:(ScreenTable?,Int,Int)->Unit){
         worker.post{
             if(closed){lastDiagnostic="Captura encerrada";callback(null,0,0);return@post}
-            lastDiagnostic="Aguardando frame";request=callback;copied=onCopied;readyAt=android.os.SystemClock.elapsedRealtime()+64
-            worker.postDelayed({if(request===callback){request=null;copied=null;lastDiagnostic="Timeout: nenhum frame disponível após solicitação";callback(null,0,0)}},2500)
+            lastDiagnostic="Aguardando frame";request=callback;copied=onCopied;pendingMask=mask;readyAt=android.os.SystemClock.elapsedRealtime()+64
+            worker.postDelayed({if(request===callback){request=null;copied=null;pendingMask=null;lastDiagnostic="Timeout: nenhum frame disponível após solicitação";callback(null,0,0)}},2500)
         }
     }
     fun close(){worker.post{closeInternal(true)}}
     private fun closeInternal(stop:Boolean){
         if(closed)return
-        closed=true;request=null;copied=null;vision.shutdownNow();display?.release();reader?.close();projection.unregisterCallback(cb)
+        closed=true;request=null;copied=null;pendingMask=null;vision.shutdownNow();display?.release();reader?.close();projection.unregisterCallback(cb)
         if(stop)projection.stop()
         thread.quitSafely()
     }

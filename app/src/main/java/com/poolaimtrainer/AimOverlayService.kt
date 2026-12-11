@@ -45,6 +45,7 @@ class AimOverlayService: Service() {
     private var validFrames=0
     private var firstValidAt=0L
     private var stale=false
+    private var routeChangedAt=0L
     private val executor=Executors.newSingleThreadExecutor()
     private val handler=Handler(Looper.getMainLooper())
     private var generation=0
@@ -91,7 +92,9 @@ class AimOverlayService: Service() {
         appendLine("FPS efetivo: "+String.format(java.util.Locale.ROOT,"%.2f",effectiveFps))
         appendLine("Modo: "+mode)
         appendLine("Grupo: "+(group?.name?:"incerto"))
-        appendLine("Rotas verificadas: "+routes.size)
+        appendLine("Rotas verificadas: "+if(stale)0 else routes.size)
+        appendLine("Rotas em cache: "+routes.size)
+        appendLine("Melhor dificuldade: "+(routes.firstOrNull()?.let{String.format(java.util.Locale.ROOT,"%.2f",it.difficulty)}?:"N/D"))
         appendLine("tempo_fisica="+physicsMs+"ms | tempo_render="+String.format(java.util.Locale.ROOT,"%.2f",renderMs)+"ms")
         appendLine("Origem do ângulo: "+angleSource)
         appendLine("Ângulo do modelo: "+if(angleSource=="não confirmado")"N/D" else String.format(java.util.Locale.ROOT,"%.2f",angle))
@@ -223,7 +226,7 @@ class AimOverlayService: Service() {
     private fun showRoute(){
         val route=routes.getOrNull(routeIndex)?:return
         angle=route.shot.angle;power=route.shot.power;angleSource="modelo"
-        health("Rota ${routeIndex+1}/${routes.size} | corte ${route.cutAngle.roundToInt()}° | "+(if(stale)"branca/estado instável" else group?.name?:"Grupo incerto")+"\n"+timings(),if(stale)1 else 2)
+        health("Rota ${routeIndex+1}/${routes.size} | corte ${route.cutAngle.roundToInt()}° | dif. "+String.format(java.util.Locale.ROOT,"%.1f",route.difficulty)+"\n"+(if(stale)"branca/estado instável" else group?.name?:"Grupo incerto")+" | "+timings(),if(stale)1 else 2)
         board.invalidate()
     }
     private fun autoAim(){
@@ -239,10 +242,26 @@ class AimOverlayService: Service() {
                 if(stopped)return@post
                 busy=false
                 if(token!=generation)return@post
-                physicsMs=elapsed;routes=result;routeIndex=0;prediction=null;lastRouteAt=SystemClock.elapsedRealtime()
+                physicsMs=elapsed;routes=result;routeIndex=0;prediction=null;lastRouteAt=SystemClock.elapsedRealtime();routeChangedAt=lastRouteAt
                 if(routes.isEmpty()){angleSource="não confirmado";health("Sem rota | "+timings(),1);board.invalidate()}else showRoute()
             }
         }
+    }
+    private fun overlayMask():CaptureMask?{
+        val metrics=android.util.DisplayMetrics()
+        @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(metrics)
+        val fw=metrics.widthPixels;val fh=metrics.heightPixels
+        if(fw<=0||fh<=0)return null
+        val scale=min(1.0,640.0/max(fw,fh))
+        val w=(fw*scale).roundToInt();val h=(fh*scale).roundToInt()
+        val bitmap=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
+        return try{
+            val canvas=Canvas(bitmap);canvas.scale(w.toFloat()/fw,h.toFloat()/fh)
+            val location=IntArray(2)
+            if(board.visibility==View.VISIBLE){board.getLocationOnScreen(location);canvas.save();canvas.translate(location[0].toFloat(),location[1].toFloat());board.draw(canvas);canvas.restore()}
+            if(panel.visibility==View.VISIBLE){panel.getLocationOnScreen(location);canvas.drawRect(location[0].toFloat(),location[1].toFloat(),(location[0]+panel.width).toFloat(),(location[1]+panel.height).toFloat(),Paint().apply{color=Color.WHITE})}
+            val pixels=IntArray(w*h);bitmap.getPixels(pixels,0,w,0,0,w,h);CaptureMask.fromAlpha(w,h,pixels)
+        }finally{bitmap.recycle()}
     }
     private fun scan(){
         val session=capture?:run{status.text="Ative visão automática no aplicativo.";return}
@@ -251,12 +270,12 @@ class AimOverlayService: Service() {
         lastReport=null
         scanCount++
         if(editing)setEditing(false)
-        board.visibility=View.INVISIBLE
-        session.scan(onCopied={handler.post{if(!stopped){board.visibility=View.VISIBLE}}}){result,w,h->handler.post{
+        val mask=runCatching{overlayMask()}.getOrNull()
+        session.scan(mask=mask){result,w,h->handler.post{
             if(stopped)return@post
             scanning=false;board.visibility=View.VISIBLE
             if(result==null || w<=0 || h<=0){
-                lastScanSummary="Análise sem resultado; frame ${w}x${h}";failureCount++;stale=true;health(if(failureCount>=3)"Processando… | dados anteriores" else "Frame inválido | mantendo último estado",0);board.invalidate();return@post
+                lastScanSummary="Análise sem resultado; frame ${w}x${h}";failureCount++;stale=true;if(failureCount>=3){whiteSource="perdida";whiteMissed=max(4,whiteMissed)};health(if(failureCount>=3)"Processando… | dados anteriores" else "Frame inválido | mantendo último estado",0);board.invalidate();return@post
             }
             val metrics=android.util.DisplayMetrics()
             @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(metrics)
@@ -328,9 +347,11 @@ class AimOverlayService: Service() {
             fun y(p:Vec)=t.top+(p.y/PoolPhysics.HEIGHT*t.height()).toFloat()
             if(editing)c.drawRect(t,paint)
             routes.getOrNull(routeIndex)?.let{route->
-                paint.alpha=if(stale)150 else 255
-                fun drawTrack(points:List<Vec>,color:Int){if(points.size<2)return;paint.color=color;paint.style=Paint.Style.STROKE;paint.pathEffect=DashPathEffect(floatArrayOf(dp(6).toFloat(),dp(4).toFloat()),0f);val path=Path();points.forEachIndexed{i,p->if(i==0)path.moveTo(x(p),y(p))else path.lineTo(x(p),y(p))};c.drawPath(path,paint)}
-                drawTrack(route.approach,Color.WHITE);drawTrack(listOf(route.ghost,route.target),Color.YELLOW);drawTrack(route.targetPath,0xFF4ADE80.toInt());paint.pathEffect=null;paint.color=Color.WHITE;paint.style=Paint.Style.STROKE;c.drawCircle(x(route.ghost),y(route.ghost),(PoolPhysics.R/PoolPhysics.WIDTH*t.width()).toFloat(),paint);paint.style=Paint.Style.FILL;paint.textSize=dp(11).toFloat();c.drawText(route.cutAngle.roundToInt().toString()+"°",x(route.ghost)+dp(10),y(route.ghost)-dp(10),paint);paint.style=Paint.Style.STROKE
+                val age=SystemClock.elapsedRealtime()-routeChangedAt
+                val opacity=if(stale)150 else (150+105*(age/100.0).coerceIn(0.0,1.0)).roundToInt()
+                if(age in 0..99)postInvalidateOnAnimation()
+                fun drawTrack(points:List<Vec>,color:Int){if(points.size<2)return;paint.color=color;paint.alpha=opacity;paint.style=Paint.Style.STROKE;paint.pathEffect=DashPathEffect(floatArrayOf(dp(6).toFloat(),dp(4).toFloat()),0f);val path=Path();points.forEachIndexed{i,p->if(i==0)path.moveTo(x(p),y(p))else path.lineTo(x(p),y(p))};c.drawPath(path,paint)}
+                drawTrack(route.approach,Color.WHITE);drawTrack(listOf(route.ghost,route.target),Color.YELLOW);drawTrack(route.targetPath,0xFF4ADE80.toInt());paint.pathEffect=null;paint.color=Color.WHITE;paint.alpha=opacity;paint.style=Paint.Style.STROKE;c.drawCircle(x(route.ghost),y(route.ghost),(PoolPhysics.R/PoolPhysics.WIDTH*t.width()).toFloat(),paint);paint.style=Paint.Style.FILL;paint.textSize=dp(11).toFloat();c.drawText(route.cutAngle.roundToInt().toString()+"°",x(route.ghost)+dp(10),y(route.ghost)-dp(10),paint);paint.style=Paint.Style.STROKE
             }
             paint.alpha=255
             if(stale){paint.style=Paint.Style.FILL;paint.color=0xFFFDE68A.toInt();paint.textSize=dp(12).toFloat();c.drawText(if(failureCount>=3)"Processando… | dados anteriores" else "Estimativa anterior / instável",t.left+dp(12),t.top+dp(22),paint);paint.style=Paint.Style.STROKE}

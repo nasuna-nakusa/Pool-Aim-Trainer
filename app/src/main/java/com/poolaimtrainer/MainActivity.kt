@@ -85,6 +85,26 @@ private fun PoolApp(){
                 Text("POOL AIM PRO",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.primary)
                 Text("Treinador offline • Física 2D",style=MaterialTheme.typography.bodyMedium)
                 Button(onClick={
+                    val launchIntent=context.packageManager.getLaunchIntentForPackage("com.miniclip.eightballpool")
+                    if(launchIntent==null){
+                        message="8 Ball Pool não encontrado. Instale o jogo oficial."
+                        android.widget.Toast.makeText(context,message,android.widget.Toast.LENGTH_LONG).show()
+                    }else{
+                        context.stopService(Intent(context,AimOverlayService::class.java))
+                        try{
+                            context.startActivity(launchIntent)
+                        }catch(e:android.content.ActivityNotFoundException){
+                            message="Não foi possível abrir o 8 Ball Pool."
+                            android.widget.Toast.makeText(context,message,android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
+                },modifier=Modifier.fillMaxWidth()){Text("Executar • Abrir 8 Ball Pool")}
+                OutlinedButton(onClick={
+                    context.stopService(Intent(context,AimOverlayService::class.java))
+                    message="Captura e sobreposição encerradas. Prints disponíveis em telas não protegidas."
+                    android.widget.Toast.makeText(context,message,android.widget.Toast.LENGTH_SHORT).show()
+                },modifier=Modifier.fillMaxWidth()){Text("Parar sobreposição / liberar prints")}
+                Button(onClick={
                     if(!Settings.canDrawOverlays(context)) context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:"+context.packageName)))
                     else context.startForegroundService(Intent(context, AimOverlayService::class.java))
                 },modifier=Modifier.fillMaxWidth()){Text("Ativar mira flutuante")}

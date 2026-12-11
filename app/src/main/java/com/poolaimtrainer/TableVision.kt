@@ -41,8 +41,8 @@ object TableVision {
     private fun candidate(pixels:IntArray,w:Int,cx:Double,cy:Double,r:Double,t:ScreenTable):ScreenBall {
         val samples=IntArray(16);var k=0;var neutral=0;var brightness=0.0
         for(y in 0..3)for(x in 0..3){
-            val xx=(cx+(x-1.5)*r*.42).roundToInt().coerceIn(0,w-1)
-            val yy=(cy+(y-1.5)*r*.42).roundToInt().coerceIn(0,pixels.size/w-1)
+            val xx=(cx+(x-1.5)*r*.32).roundToInt().coerceIn(0,w-1)
+            val yy=(cy+(y-1.5)*r*.32).roundToInt().coerceIn(0,pixels.size/w-1)
             val c=pixels[yy*w+xx];samples[k++]=c
             val rr=(c ushr 16) and 255;val g=(c ushr 8) and 255;val b=c and 255
             val hi=max(rr,max(g,b));val lo=min(rr,min(g,b))

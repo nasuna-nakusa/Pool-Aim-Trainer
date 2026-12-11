@@ -76,9 +76,9 @@ class VisionService:Service(){
                 val debug=PoolState.options.value.debug&&now-lastDebug>=2000
                 if(debug){lastDebug=now;NativeBridge.nativeRequestDebug()}
                 val scene=JSONObject(NativeBridge.nativeProcessFrame(frame,iw,ih,stride))
-                if(debug)CalibrationStore.saveDebug(this)
+                if(debug)CalibrationStore.saveDebug(this@VisionService)
                 val calibration=NativeBridge.nativeGetCalibration()
-                if(calibration!=savedCalibration){savedCalibration=calibration;CalibrationStore.save(this)}
+                if(calibration!=savedCalibration){savedCalibration=calibration;CalibrationStore.save(this@VisionService)}
                 val plan=JSONArray(NativeBridge.nativePlanShot())
                 if(!closing){
                     PoolState.publish(Snapshot(scene,plan))

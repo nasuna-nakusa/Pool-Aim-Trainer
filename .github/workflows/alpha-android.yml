@@ -73,8 +73,10 @@ jobs:
               for lib in required:
                   assert lib in system or 'lib/arm64-v8a/' + lib in apk.namelist(), 'Missing runtime dependency: ' + lib
           PY
+      - name: Name APK explicitly
+        run: cp app/build/outputs/apk/debug/app-debug.apk AlphaPoolAssist-1.2.2-arm64.apk
       - uses: actions/upload-artifact@v4
         with:
           name: AlphaPoolAssist-1.2.2-arm64-debug
-          path: AlphaPoolAssist/app/build/outputs/apk/debug/app-debug.apk
+          path: AlphaPoolAssist/AlphaPoolAssist-1.2.2-arm64.apk
           if-no-files-found: error

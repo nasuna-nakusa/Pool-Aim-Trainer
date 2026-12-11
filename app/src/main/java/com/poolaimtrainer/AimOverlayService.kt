@@ -2,6 +2,9 @@ package com.poolaimtrainer
 
 import android.app.*
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.*
@@ -39,6 +42,24 @@ class AimOverlayService: Service() {
     private var group:BallKind?=null
     private var kinds=emptyMap<Int,BallKind>()
     private var lastVision:List<Ball>?=null
+    private var lastScanSummary="Nenhuma captura realizada"
+    private var scanCount=0
+    private var lastReport:String?=null
+    private fun diagnostic():String=buildString{
+        appendLine("Pool Aim Pro 1.3.1 — Diagnóstico")
+        appendLine("Pacote: "+packageName)
+        appendLine("Android: "+Build.VERSION.RELEASE+" / API "+Build.VERSION.SDK_INT)
+        appendLine("Dispositivo: "+Build.MODEL)
+        appendLine("Captura ativa: "+(capture!=null))
+        appendLine("Sobreposição autorizada: "+Settings.canDrawOverlays(this@AimOverlayService))
+        appendLine("Análises: "+scanCount)
+        appendLine("Última análise: "+lastScanSummary)
+        appendLine("Estado: "+status.text)
+        appendLine("Mesa: "+(table!=null))
+        appendLine("Bolas armazenadas: "+balls.size)
+        appendLine("Branca confirmada: "+balls.any{it.id==0})
+        appendLine("Modo: "+mode)
+    }.trimEnd()
     private val repeatScan=object:Runnable {
         override fun run(){if(continuous && !stopped){if(!scanning && !busy)scan();handler.postDelayed(this,3000)}}
     }
@@ -75,21 +96,36 @@ class AimOverlayService: Service() {
     }
     private fun dp(v:Int)=(v*resources.displayMetrics.density).roundToInt()
     private fun button(label:String,action:()->Unit):Button=Button(this).apply{
-        text=label; textSize=11f;isAllCaps=false;minHeight=0;minimumHeight=0;minWidth=0;minimumWidth=0
-        setPadding(dp(5),dp(3),dp(5),dp(3));setOnClickListener{action()}
+        text=label; textSize=12f;isAllCaps=false;minHeight=dp(36);minimumHeight=dp(36);minWidth=0;minimumWidth=0
+        setPadding(dp(9),dp(5),dp(9),dp(5));setTextColor(Color.WHITE);background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(8).toFloat();setColor(0xFF30423C.toInt())};setOnClickListener{action()}
     }
     private fun createPanel(){
-        panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(5),dp(3),dp(5),dp(3));setBackgroundColor(0xE91B2624.toInt())}
+        panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(9),dp(8),dp(9),dp(8));background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(14).toFloat();setColor(0xF0182521.toInt())}}
         status=TextView(this).apply{setTextColor(Color.WHITE);textSize=11f;text=if(capture!=null)"Abra a mesa e toque Detectar." else "Abra a mesa; marque os 2 cantos."}
-        panel.addView(status)
+        val title=TextView(this).apply{text="POOL AIM PRO  •  1.3.1";textSize=14f;setTextColor(0xFF86EFAC.toInt());setPadding(dp(4),dp(2),dp(4),dp(6))}
+        panel.addView(title);panel.addView(status)
         val row=LinearLayout(this)
-        val extra=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        val extra=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;visibility=View.GONE}
         modeButton=button("Jogar"){setEditing(!editing)}
         row.addView(modeButton)
         row.addView(button("Detectar"){scan()})
         row.addView(button("Menu"){extra.visibility=if(extra.visibility==View.VISIBLE) View.GONE else View.VISIBLE})
         row.addView(button("Fechar"){stopSelf()})
         panel.addView(row)
+        val diagRow=LinearLayout(this)
+        val reportText=TextView(this).apply{setTextColor(Color.WHITE);textSize=11f;setPadding(dp(6),dp(6),dp(6),dp(6))}
+        val reportView=ScrollView(this).apply{visibility=View.GONE;addView(reportText)}
+        diagRow.addView(button("Diagnóstico"){
+            if(reportView.visibility==View.VISIBLE)reportView.visibility=View.GONE
+            else{lastReport=diagnostic();reportText.text=lastReport;extra.visibility=View.GONE;reportView.visibility=View.VISIBLE}
+        })
+        diagRow.addView(button("Copiar diagnóstico"){
+            val report=lastReport?:diagnostic()
+            val ok=runCatching{(getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Pool Aim Pro",report))}.isSuccess
+            Toast.makeText(this,if(ok)"Diagnóstico copiado" else "Falha ao copiar",Toast.LENGTH_SHORT).show()
+        })
+        panel.addView(diagRow)
+        panel.addView(reportView,LinearLayout.LayoutParams(dp(280),dp(120)))
         fun addRow(vararg buttons:Button){val r=LinearLayout(this);buttons.forEach{r.addView(it)};extra.addView(r)}
         addRow(button("Visão contínua"){
             continuous=!continuous;handler.removeCallbacks(repeatScan)
@@ -105,7 +141,7 @@ class AimOverlayService: Service() {
         panel.addView(extra)
         val p=WindowManager.LayoutParams(-2,-2,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,PixelFormat.TRANSLUCENT).apply{gravity=Gravity.TOP or Gravity.START;x=dp(8);y=dp(8)}
         wm.addView(panel,p)
-        status.setOnTouchListener(object:View.OnTouchListener{
+        title.setOnTouchListener(object:View.OnTouchListener{
             var sx=0f;var sy=0f;var ox=0;var oy=0
             override fun onTouch(v:View,e:MotionEvent):Boolean{
                 when(e.actionMasked){
@@ -156,6 +192,8 @@ class AimOverlayService: Service() {
         val session=capture?:run{status.text="Ative visão automática no aplicativo.";return}
         if(scanning || busy)return
         scanning=true
+        lastReport=null
+        scanCount++
         generation++;prediction=null
         setEditing(false)
         board.visibility=View.INVISIBLE
@@ -164,7 +202,7 @@ class AimOverlayService: Service() {
             if(stopped)return@post
             scanning=false;board.visibility=View.VISIBLE;panel.visibility=View.VISIBLE
             if(result==null || w<=0 || h<=0){
-                lastVision=null;prediction=null;board.invalidate();status.text="Mesa não reconhecida; tente mesa padrão.";return@post
+                lastScanSummary="Mesa ausente; frame ${w}x${h}";lastVision=null;prediction=null;board.invalidate();status.text="Mesa não reconhecida; tente mesa padrão.";return@post
             }
             val metrics=android.util.DisplayMetrics()
             @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(metrics)
@@ -173,7 +211,16 @@ class AimOverlayService: Service() {
             fun y(p:Int)=p.toFloat()/h*metrics.heightPixels-loc[1]
             table=RectF(x(result.left),y(result.top),x(result.right),y(result.bottom))
             val white=result.balls.filter{it.kind==BallKind.WHITE}
-            if(white.size!=1){balls=emptyList();lastVision=null;kinds=emptyMap();prediction=null;board.invalidate();status.text="Branca ambígua. Tente Detectar novamente.";return@post}
+            lastScanSummary="Frame ${w}x${h} | mesa=${result.right-result.left}x${result.bottom-result.top} | candidatos=${result.balls.size} | "+BallKind.values().joinToString { k->"$k=${result.balls.count{it.kind==k}}" }
+            if(white.size!=1){
+                continuous=false;handler.removeCallbacks(repeatScan)
+                val candidates=result.balls.take(15)
+                balls=candidates.mapIndexed{i,b->Ball(i+1,PoolPhysics.clamp(Vec(b.x*PoolPhysics.WIDTH,b.y*PoolPhysics.HEIGHT)))}
+                kinds=candidates.mapIndexed{i,b->i+1 to b.kind}.toMap()
+                lastVision=null;prediction=null;board.invalidate()
+                status.text="Branca não confirmada (${white.size}); use Menu > Branca no treino."
+                return@post
+            }
             val ordered=white+result.balls.filter{it.kind!=BallKind.WHITE}
             balls=ordered.mapIndexed{i,b->Ball(i,PoolPhysics.clamp(Vec(b.x*PoolPhysics.WIDTH,b.y*PoolPhysics.HEIGHT)))}
             kinds=ordered.mapIndexed{i,b->i to b.kind}.toMap()
@@ -197,7 +244,7 @@ class AimOverlayService: Service() {
         if(!t.contains(p.x,p.y))return
         val pos=PoolPhysics.clamp(Vec((p.x-t.left)/t.width().toDouble()*PoolPhysics.WIDTH,(p.y-t.top)/t.height().toDouble()*PoolPhysics.HEIGHT))
         when(mode){
-            "cue"->{balls=listOf(Ball(0,pos))+balls.filter{it.id!=0 && (it.p-pos).length()>=2*PoolPhysics.R};setMode("balls","Marque as bolas-alvo; depois Mirar ou Auto.")}
+            "cue"->{balls=listOf(Ball(0,pos))+balls.filter{it.id!=0 && (it.p-pos).length()>=2*PoolPhysics.R};kinds=kinds.filterKeys{id->balls.any{it.id==id}}+(0 to BallKind.WHITE);setMode("balls","Marque as bolas-alvo; depois Mirar ou Auto.")}
             "balls"->{if(balls.size<16 && balls.none{(it.p-pos).length()<2*PoolPhysics.R}){val id=(1..15).firstOrNull{i->balls.none{it.id==i}}?:return;balls=balls+Ball(id,pos)}}
             "aim"->{val cue=balls.firstOrNull{it.id==0}?:return;val d=pos-cue.p;if(d.length()>1)angle=Math.toDegrees(atan2(d.y,d.x));values()}
         }

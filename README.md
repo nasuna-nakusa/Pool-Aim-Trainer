@@ -3,7 +3,7 @@
 ## AlphaPoolAssist 1.2.2 (nova versão)
 Projeto Android ARM64 em Kotlin e C++/OpenCV: [código-fonte e instruções](AlphaPoolAssist/README.md).
 
-**APK:** [AlphaPoolAssist Android — GitHub Actions](https://github.com/nasuna-nakusa/Pool-Aim-Trainer/actions/workflows/alpha-android.yml). Abra a última execução bem-sucedida, baixe o artefato `AlphaPoolAssist-1.2.2-arm64-debug`, extraia o ZIP e instale `app-debug.apk`.
+**APK:** [AlphaPoolAssist Android — GitHub Actions](https://github.com/nasuna-nakusa/Pool-Aim-Trainer/actions/workflows/alpha-android.yml). Abra a última execução bem-sucedida, baixe o artefato `AlphaPoolAssist-1.2.2-arm64-debug`, extraia o ZIP e instale `AlphaPoolAssist-1.2.2-arm64.apk`.
 
 Versão experimental, sem chave; reconhecimento e física ainda exigem calibração. Android 8+ ARM64. A versão Kotlin anterior permanece na raiz para preservar o histórico e o código.
 
@@ -32,8 +32,8 @@ Não reproduz integralmente a física de outros jogos. Não modifica APKs, não 
 Alguns apps bloqueiam sobreposições; não há tentativa de contornar essa proteção. O funcionamento depende do dispositivo e das permissões. Verifique as regras do jogo antes de usar em partidas.
 
 ## Instalação
-1. Abra a aba Actions do repositório e selecione uma execução bem-sucedida de Android CI.
-2. Baixe o artefato Pool-Aim-Trainer-debug-apk (ZIP), extraia app-debug.apk e instale no Android.
+1. Abra a aba Actions do repositório e selecione uma execução bem-sucedida de Pool Aim Pro (legado).
+2. Baixe o artefato Pool-Aim-Pro-1.3.1-legacy (ZIP), extraia Pool-Aim-Pro-1.3.1-legacy.apk e instale no Android.
 3. O APK é de desenvolvimento, assinado com chave debug; não é uma publicação na Play Store.
 
 ## Desenvolvimento
@@ -47,3 +47,6 @@ Testes JVM para colisão, ricochete, caçapa, busca de tacada e reposicionamento
 
 ## Visão experimental (1.3)
 Ative Visão automática na atividade, conceda a permissão de captura do Android e abra uma mesa. Detectar analisa um quadro local; Visão contínua repete a análise a cada três segundos. O painel é ocultado brevemente para a captura, sem salvar ou enviar imagens. Reconhecimento heurístico de tecido uniforme, componentes circulares e cores; não há modelo treinado nem validação com capturas reais. Bolas próximas, sombras, tacos, temas e bolas da cor do tecido podem causar erros. O grupo próprio não é inferido da mesa: use Grupo no painel para indicar lisas/listradas. A captura protegida pelo Android não é contornada.
+
+## 1.3.1 (legado)
+Painel com identificação de versão e relatório copiável. Em caso de branca ambígua, conserva candidatos e permite confirmação manual no treino, sem inventar a posição. Os APKs do projeto novo e legado agora têm nomes distintos. O reconhecimento automático não foi validado em dispositivo.

@@ -33,7 +33,7 @@ Alguns apps bloqueiam sobreposições; não há tentativa de contornar essa prot
 
 ## Instalação
 1. Abra a aba Actions do repositório e selecione uma execução bem-sucedida de Pool Aim Pro (legado).
-2. Baixe o artefato Pool-Aim-Pro-1.4.1-legacy (ZIP), extraia Pool-Aim-Pro-1.4.1-legacy.apk e instale no Android.
+2. Baixe o artefato Pool-Aim-Pro-1.4.2-legacy (ZIP), extraia Pool-Aim-Pro-1.4.2-legacy.apk e instale no Android.
 3. O APK é de desenvolvimento, assinado com chave debug; não é uma publicação na Play Store.
 
 ## Desenvolvimento
@@ -68,3 +68,6 @@ Motor original Kotlin, sem JNI: planejamento independente de mira visual, até q
 
 ## 1.4.1
 Branca fora do voto, retenção por três observações, fallback conservador perto da posição anterior; voto de seis observações; consistência calculada depois do rastreamento. Cache de 30 frames com validação, processamento 640px e amostra de 16 pontos, diagnósticos por etapa. HUB e camada de desenho permanecem visíveis; máscara das regiões desenhadas é usada na análise. Objetos fisicamente cobertos não podem ser recuperados com certeza. Transição de opacidade de 100ms para novas rotas. Última rota preservada com indicação de dado anterior, sem garantia de validade após movimento. Meta de latência não medida em dispositivo.
+
+## 1.4.2 — rollback controlado, etapa 1
+Baseline de visão e captura do commit b9b84e1327136dcec739f6fe70a764d4a6951f30, com as diferenças explícitas: visão síncrona na thread de ImageReader, cache de mesa desativado e tracker da 1.4.1 preservado. Restabelece resolução 960px, amostragem original, detector circular original, intervalo de captura e ocultação de sobreposição do baseline. O classificador bruto não muda; anexamos evidência de neutralidade e brilho ao tracker. Nenhuma migração de preferências, otimização adicional ou nova renderização nesta etapa. Gate de aceitação no dispositivo: mesa completa com 16 bolas visíveis, 3 análises válidas consecutivas em 960x432, 16 observações brutas e branca confirmada, sem timeout ou erro. Não avançar até validação. A ocultação breve e o flicker anterior podem retornar temporariamente.

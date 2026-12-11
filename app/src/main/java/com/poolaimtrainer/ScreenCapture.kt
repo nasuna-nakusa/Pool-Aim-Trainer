@@ -13,9 +13,6 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.view.WindowManager
 import kotlin.math.*
-import java.util.concurrent.ThreadPoolExecutor
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.ArrayBlockingQueue
 
 /** A user-authorized capture session; only a requested frame is analyzed and no frame is retained. */
 class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val onStopped:()->Unit) {
@@ -27,15 +24,8 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val onSto
     private var reader:ImageReader?=null
     private var display:VirtualDisplay?=null
     @Volatile private var closed=false
-    private val vision=ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,ArrayBlockingQueue<Runnable>(1))
-    private val cache=TableCache()
     private val tracker=BallTracker()
-    @Volatile var lastVisionMs=0L
-        private set
-    @Volatile var droppedFrames=0L
-        private set
     private var copied:(()->Unit)?=null
-    private var pendingMask:CaptureMask?=null
     private var width=0
     private var height=0
     private var request:((ScreenTable?,Int,Int)->Unit)?=null
@@ -65,7 +55,6 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val onSto
                 if(callback!=null && android.os.SystemClock.elapsedRealtime()>=readyAt){
                     request=null
                     val onCopied=copied;copied=null
-                    val requestedMask=pendingMask;pendingMask=null
                     var stage="leitura_rgba"
                     var sw=0;var sh=0
                     var details=""
@@ -73,13 +62,12 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val onSto
                     try {
                     val frameWidth=img.width;val frameHeight=img.height
                     val plane=img.planes[0];val buffer=plane.buffer;val stride=plane.rowStride;val pixelStride=plane.pixelStride
-                    val scale=min(1.0,640.0/max(frameWidth,frameHeight))
+                    val scale=min(1.0,960.0/max(frameWidth,frameHeight))
                     sw=(frameWidth*scale).roundToInt();sh=(frameHeight*scale).roundToInt()
                     details="original=${frameWidth}x${frameHeight} | stride=$stride | pixel_stride=$pixelStride | buffer=${buffer.limit()}"
                     val pixels=IntArray(sw*sh)
-                    val columns=IntArray(sw){(it/scale).toInt().coerceAtMost(frameWidth-1)*pixelStride}
                     for(y in 0 until sh)for(x in 0 until sw){
-                        val i=(y/scale).toInt().coerceAtMost(frameHeight-1)*stride+columns[x]
+                        val i=(y/scale).toInt()*stride+(x/scale).toInt()*pixelStride
                         pixels[y*sw+x]=0xff000000.toInt() or ((buffer.get(i).toInt() and 255) shl 16) or ((buffer.get(i+1).toInt() and 255) shl 8) or (buffer.get(i+2).toInt() and 255)
                     }
 
@@ -88,22 +76,14 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val onSto
                     details+=" | escuros=${dark*100/max(1,total)}% | brilho_medio=${sum/max(1,total)}"
                     val readMs=android.os.SystemClock.elapsedRealtime()-started
                     onCopied?.invoke()
-                    if(vision.queue.remainingCapacity()==0){droppedFrames++;lastDiagnostic="$details | frame_descartado=$droppedFrames | fila cheia";callback(null,sw,sh)}else vision.execute {
-                        val visionStart=android.os.SystemClock.elapsedRealtime()
-                        var visionStage="detector"
-                        try {
-                            val mask=requestedMask?.takeIf{it.matches(sw,sh)}
-                            mask?.removeDrawing(pixels)
-                            val detected=TableVision.detect(sw,sh,pixels,cache){step->visionStage=step}
-                            val raw=detected?.let{d->if(mask==null)d else d.copy(balls=d.balls.filterNot{mask.heavilyCovered(d,it)},tentative=d.tentative.filterNot{mask.heavilyCovered(d,it)},diagnostics=d.diagnostics+" | overlay_mask_px="+mask.count())}
-                            val trackStart=android.os.SystemClock.elapsedRealtime()
-                            val result=raw?.let{tracker.update(it)}
-                            val trackMs=android.os.SystemClock.elapsedRealtime()-trackStart
-                            val visionMs=android.os.SystemClock.elapsedRealtime()-visionStart;lastVisionMs=visionMs
-                            lastDiagnostic="$details | etapa=$visionStage | resultado=${if(result==null) "sem_mesa" else "ok"} | tempo_leitura=${readMs}ms | tempo_resize=${readMs}ms | tempo_tracking=${trackMs}ms | frame_descartado=$droppedFrames | tempo_visao=${visionMs}ms | tempo=${readMs+visionMs}ms"
-                            if(!closed)callback(result,sw,sh)
-                        }catch(e:Exception){lastDiagnostic="$details | etapa=$visionStage | excecao=${e.javaClass.simpleName}: ${e.message.orEmpty()} | local=${e.stackTrace.firstOrNull()}";if(!closed)callback(null,sw,sh)}
-                    }
+                    val visionStart=android.os.SystemClock.elapsedRealtime()
+                    stage="detector"
+                    val raw=TableVision.detect(sw,sh,pixels,cache=null){step->stage=step}
+                    if(raw==null)tracker.reset()
+                    val result=raw?.let{tracker.update(it)}
+                    val visionMs=android.os.SystemClock.elapsedRealtime()-visionStart
+                    lastDiagnostic="$details | etapa=$stage | resultado=${if(result==null) "sem_mesa" else "ok"} | modo_pipeline=sincrono | cache_mesa=desativado | tempo_leitura=${readMs}ms | tempo_visao=${visionMs}ms | tempo=${readMs+visionMs}ms"
+                    if(!closed)callback(result,sw,sh)
                     }catch(e:Exception){
                         lastDiagnostic="$details | etapa=$stage | excecao=${e.javaClass.simpleName}: ${e.message.orEmpty()} | local=${e.stackTrace.firstOrNull()}"
                         callback(null,sw,sh)
@@ -118,17 +98,17 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val onSto
         display?.resize(w,h,density);display?.surface=next.surface
         reader=next;width=w;height=h;old?.close()
     }
-    fun scan(mask:CaptureMask?=null,onCopied:()->Unit={},callback:(ScreenTable?,Int,Int)->Unit){
+    fun scan(onCopied:()->Unit={},callback:(ScreenTable?,Int,Int)->Unit){
         worker.post{
             if(closed){lastDiagnostic="Captura encerrada";callback(null,0,0);return@post}
-            lastDiagnostic="Aguardando frame";request=callback;copied=onCopied;pendingMask=mask;readyAt=android.os.SystemClock.elapsedRealtime()+64
-            worker.postDelayed({if(request===callback){request=null;copied=null;pendingMask=null;lastDiagnostic="Timeout: nenhum frame disponível após solicitação";callback(null,0,0)}},2500)
+            lastDiagnostic="Aguardando frame";request=callback;copied=onCopied;readyAt=android.os.SystemClock.elapsedRealtime()+320
+            worker.postDelayed({if(request===callback){request=null;copied=null;lastDiagnostic="Timeout: nenhum frame disponível após solicitação";callback(null,0,0)}},2500)
         }
     }
     fun close(){worker.post{closeInternal(true)}}
     private fun closeInternal(stop:Boolean){
         if(closed)return
-        closed=true;request=null;copied=null;pendingMask=null;vision.shutdownNow();display?.release();reader?.close();projection.unregisterCallback(cb)
+        closed=true;request=null;copied=null;display?.release();reader?.close();projection.unregisterCallback(cb)
         if(stop)projection.stop()
         thread.quitSafely()
     }

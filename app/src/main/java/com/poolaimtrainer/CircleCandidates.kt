@@ -38,8 +38,6 @@ internal object CircleCandidates {
             val votes=accum[radius-lo]
             val v=votes[y*w+x]
             if(v<8||x-radius-1<l||x+radius+1>=r||y-radius-1<t||y+radius+1>=b)continue
-            val center=y*w+x
-            if(v<votes[center-1]||v<votes[center+1]||v<votes[center-w]||v<votes[center+w])continue
             var hits=0
             for((cx,sy) in dirs){
                 var ok=false

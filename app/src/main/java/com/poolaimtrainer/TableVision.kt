@@ -20,56 +20,53 @@ object TableVision {
     fun classify(pixels:IntArray):BallKind=classifyEvidence(pixels).first
     private fun classifyEvidence(pixels:IntArray):Pair<BallKind,Double>{
         if(pixels.isEmpty())return BallKind.UNKNOWN to 0.0
-        var white=0;var strictWhite=0;var black=0;var chromatic=0
+        var white=0;var black=0;var chromatic=0
         for(c in pixels){
             val r=(c ushr 16) and 255;val g=(c ushr 8) and 255;val b=c and 255
             val hi=max(r,max(g,b));val lo=min(r,min(g,b));val delta=hi-lo
-            if(hi>200&&delta*255<40*hi)strictWhite++
             if(lo>145&&delta<65)white++
             else if(hi<40&&delta*255<=80*hi)black++
             else if(delta>40&&hi>85)chromatic++
         }
         val n=pixels.size.toDouble();val w=white/n;val k=black/n;val col=chromatic/n
         return when{
-            strictWhite/n>=.60&&col<.18->BallKind.WHITE to (strictWhite/n)
+            w>.72&&col<.18->BallKind.WHITE to w
             k>.60->BallKind.BLACK to k
             w>.40&&col>=.18->BallKind.STRIPE to min(1.0,w+col)
             w<.20&&col>=.48->BallKind.SOLID to col
             else->BallKind.UNKNOWN to 0.0
         }
     }
-    private fun candidate(pixels:IntArray,w:Int,cx:Double,cy:Double,r:Double,t:ScreenTable):ScreenBall {
-        val samples=IntArray(16);var k=0;var neutral=0;var brightness=0.0
-        for(y in 0..3)for(x in 0..3){
-            val xx=(cx+(x-1.5)*r*.32).roundToInt().coerceIn(0,w-1)
-            val yy=(cy+(y-1.5)*r*.32).roundToInt().coerceIn(0,pixels.size/w-1)
-            val c=pixels[yy*w+xx];samples[k++]=c
-            val rr=(c ushr 16) and 255;val g=(c ushr 8) and 255;val b=c and 255
-            val hi=max(rr,max(g,b));val lo=min(rr,min(g,b))
+    // Preserve the original classifier; only attach evidence used by the independent tracker.
+    private fun observation(sample:IntArray,x:Double,y:Double):ScreenBall {
+        val (kind,confidence)=classifyEvidence(sample)
+        var neutral=0;var sum=0L
+        for(c in sample){
+            val r=(c ushr 16) and 255;val g=(c ushr 8) and 255;val b=c and 255
+            val hi=max(r,max(g,b));val lo=min(r,min(g,b))
             if(hi>0&&(hi-lo)*255<65*hi)neutral++
-            brightness+=hi
+            sum+=hi
         }
-        val (kind,confidence)=classifyEvidence(samples)
-        return ScreenBall((cx-t.left)/(t.right-t.left),(cy-t.top)/(t.bottom-t.top),kind,confidence,neutral=neutral/16.0,brightness=brightness/16)
+        val n=sample.size.coerceAtLeast(1).toDouble()
+        return ScreenBall(x,y,kind,confidence,neutral=neutral/n,brightness=sum/n)
     }
     // Remove narrow connections before computing connected components.
     private fun openMask(mask:BooleanArray,w:Int,h:Int,left:Int,top:Int,right:Int,bottom:Int,radius:Int):BooleanArray {
-        val offsets=mutableListOf<Int>()
-        for(dy in -radius..radius)for(dx in -radius..radius)if(dx*dx+dy*dy<=radius*radius)offsets.add(dy*w+dx)
+        val offsets=mutableListOf<Pair<Int,Int>>()
+        for(dy in -radius..radius)for(dx in -radius..radius)if(dx*dx+dy*dy<=radius*radius)offsets.add(dx to dy)
         val eroded=BooleanArray(mask.size)
         for(y in top+radius until bottom-radius)for(x in left+radius until right-radius){
             val i=y*w+x
-            if(mask[i]&&offsets.all{mask[i+it]})eroded[i]=true
+            if(mask[i]&&offsets.all{(dx,dy)->mask[i+dy*w+dx]})eroded[i]=true
         }
         val opened=BooleanArray(mask.size)
         for(y in top+radius until bottom-radius)for(x in left+radius until right-radius){
             val i=y*w+x
-            if(eroded[i])for(offset in offsets)opened[i+offset]=true
+            if(eroded[i])for((dx,dy) in offsets)opened[i+dy*w+dx]=true
         }
         return opened
     }
     fun detect(w:Int,h:Int,pixels:IntArray,cache:TableCache?=null,report:(String)->Unit={}):ScreenTable? {
-        val started=System.nanoTime();var mesaMs=0L;var houghMs=0L;var classificationNs=0L
         report("validar_frame")
         if(w<160 || h<100 || pixels.size!=w*h)return null
         var selected:ScreenTable?=null
@@ -78,7 +75,7 @@ object TableVision {
         if(cache!=null){
             if(cache.w!=w||cache.h!=h)cache.reset()
             val old=cache.table
-            if(old!=null&&cache.frames<30){
+            if(old!=null&&cache.frames<10){
                 var matching=0;var samples=0
                 val dx=max(4,(old.right-old.left)/12);val dy=max(4,(old.bottom-old.top)/8)
                 for(y in old.top+dy until old.bottom-dy step dy)for(x in old.left+dx until old.right-dx step dx){samples++;if(near(hue(pixels[y*w+x]),cache.felt))matching++}
@@ -123,7 +120,6 @@ object TableVision {
         cache?.let{it.table=found;it.felt=felt;it.w=w;it.h=h;it.frames=1}
         }
         val t=selected?:return null
-        mesaMs=(System.nanoTime()-started)/1_000_000
         report("mesa_validada")
         val width=t.right-t.left;val height=t.bottom-t.top
         val r=width*0.012; if(r<3)return null
@@ -155,13 +151,16 @@ object TableVision {
             if(bw.toDouble()/bh !in 0.65..1.55 || tail.toDouble()/(bw*bh)<0.48){rejectedShape++;continue}
             val cx=(x0+x1)/2.0;val cy=(y0+y1)/2.0
             if(pocketPositions.any{hypot(cx-it.first,cy-it.second)<r*2.1}){rejectedPocket++;continue}
-            val cs=System.nanoTime();out.add(candidate(pixels,w,cx,cy,min(bw,bh)*.5,t));classificationNs+=System.nanoTime()-cs
+            val sample=ArrayList<Int>()
+            val rr=min(bw,bh)*0.43
+            for(yy in y0..y1)for(xx in x0..x1)if(hypot(xx-cx,yy-cy)<=rr)sample.add(pixels[yy*w+xx])
+            out.add(observation(sample.toIntArray(),(cx-t.left)/width,(cy-t.top)/height))
         }
         val componentAccepted=out.size
         var circleCount=0;var added=0;var ambiguous=0;val tentative=mutableListOf<ScreenBall>()
         if(out.size<16){
             report("votacao_circular")
-            val hs=System.nanoTime();val circles=CircleCandidates.find(w,h,pixels,left,top,right,bottom,r);houghMs=(System.nanoTime()-hs)/1_000_000
+            val circles=CircleCandidates.find(w,h,pixels,left,top,right,bottom,r)
             circleCount=circles.size
             for(c in circles){
                 if(pocketPositions.any{hypot((c.x-it.first).toDouble(),(c.y-it.second).toDouble())<r*2.1})continue
@@ -170,14 +169,14 @@ object TableVision {
                 val rr=c.radius*.70
                 for(y in c.y-c.radius..c.y+c.radius)for(x in c.x-c.radius..c.x+c.radius)if(hypot((x-c.x).toDouble(),(y-c.y).toDouble())<=rr)sample.add(pixels[y*w+x])
                 if(sample.isEmpty())continue
-                val cs=System.nanoTime();val candidate=candidate(pixels,w,c.x.toDouble(),c.y.toDouble(),c.radius.toDouble(),t);classificationNs+=System.nanoTime()-cs
+                val candidate=observation(sample.toIntArray(),(c.x-t.left).toDouble()/width,(c.y-t.top).toDouble()/height)
                 if(sample.count{near(hue(it),felt)}>.75*sample.size){ambiguous++;tentative.add(candidate.copy(kind=BallKind.UNKNOWN,confidence=0.0,tentative=true));continue}
                 out.add(candidate);added++
                 if(out.size>=16)break
             }
         }
-        val ranked=out.sortedWith(compareByDescending<ScreenBall>{it.kind==BallKind.WHITE}.thenByDescending{it.confidence})
+        val invalidGroup=out.count{it.kind==BallKind.SOLID}>7||out.count{it.kind==BallKind.STRIPE}>7||out.count{it.kind==BallKind.BLACK}>1
         report("concluido")
-        return t.copy(balls=ranked.take(16),tentative=tentative.take(16),diagnostics="cache_mesa=$cacheHit | felt_bin=$felt | opening_radius=$kernelRadius | components=$components | rejected_size=$rejectedSize | rejected_shape=$rejectedShape | rejected_pocket=$rejectedPocket | component_accepted=$componentAccepted | circle_candidates=$circleCount | circle_added=$added | circle_ambiguous=$ambiguous | accepted=${out.size} | cache_mesa_hit=$cacheHit | tempo_mesa=${mesaMs}ms | tempo_hough=${houghMs}ms | tempo_classif=${classificationNs/1_000_000}ms")
+        return t.copy(balls=out.take(16),tentative=tentative.take(16),diagnostics="cache_mesa=$cacheHit | felt_bin=$felt | opening_radius=$kernelRadius | components=$components | rejected_size=$rejectedSize | rejected_shape=$rejectedShape | rejected_pocket=$rejectedPocket | component_accepted=$componentAccepted | circle_candidates=$circleCount | circle_added=$added | circle_ambiguous=$ambiguous | accepted=${out.size} | raw_classificacao_consistente=${!invalidGroup}")
     }
 }

@@ -57,6 +57,8 @@ class MainActivity:AppCompatActivity(){
         setContentView(layout)
         lifecycleScope.launch{PoolState.status.collect{status.text=it}}
     }
+    override fun onStart(){super.onStart();PoolState.configurationVisible=true}
+    override fun onStop(){PoolState.configurationVisible=false;super.onStop()}
     private fun showVisionConfig(){
         val scroll=ScrollView(this);val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,16,24,16)};scroll.addView(content)
         val preview=ImageView(this).apply{adjustViewBounds=true;contentDescription="Máscara do feltro"};content.addView(preview,ViewGroup.LayoutParams(-1,220))

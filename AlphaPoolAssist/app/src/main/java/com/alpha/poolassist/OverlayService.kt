@@ -48,10 +48,10 @@ class OverlayService:Service(){
         val dp=(48*resources.displayMetrics.density).roundToInt()
         val bubble=TextView(this).apply{text="A";gravity=Gravity.CENTER;textSize=18f;setTextColor(Color.WHITE);background=android.graphics.drawable.GradientDrawable().apply{shape=android.graphics.drawable.GradientDrawable.OVAL;setColor(0xff235b47.toInt())};visibility=View.GONE}
         p.addView(bubble,LinearLayout.LayoutParams(dp,dp))
-        fun minimize(value:Boolean){header.visibility=if(value)View.GONE else View.VISIBLE;info.visibility=header.visibility;open.visibility=header.visibility;menu.visibility=View.GONE;bubble.visibility=if(value)View.VISIBLE else View.GONE;p.setPadding(if(value)0 else 12,if(value)0 else 8,if(value)0 else 12,if(value)0 else 8)}
+        fun minimize(value:Boolean){p.setBackgroundColor(if(value)Color.TRANSPARENT else 0xEE182A25.toInt());header.visibility=if(value)View.GONE else View.VISIBLE;info.visibility=header.visibility;open.visibility=header.visibility;menu.visibility=View.GONE;bubble.visibility=if(value)View.VISIBLE else View.GONE;p.setPadding(if(value)0 else 12,if(value)0 else 8,if(value)0 else 12,if(value)0 else 8)}
         bubble.setOnClickListener{minimize(false)}
         menu.addView(Button(this).apply{text="Minimizar";setOnClickListener{minimize(true)}})
-        menu.addView(Button(this).apply{text="Calibrar";setOnClickListener{NativeBridge.nativeRequestCalibration();minimize(true);PoolState.status("Calibração solicitada")}})
+        menu.addView(Button(this).apply{text="Calibrar";setOnClickListener{minimize(true);PoolState.status("Calibração solicitada");handler.postDelayed({NativeBridge.nativeRequestCalibration()},350)}})
         menu.addView(Button(this).apply{text="Exportar Debug";setOnClickListener{if(!CalibrationStore.share(this@OverlayService))Toast.makeText(this@OverlayService,"Ative Debug e aguarde um frame",Toast.LENGTH_SHORT).show()}})
         p.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->val xy=IntArray(2);p.getLocationOnScreen(xy);NativeBridge.nativeSetIgnoredRegion(xy[0],xy[1],p.width,p.height)}
         fun toggle(label:String,initial:Boolean,change:(Boolean)->Unit){menu.addView(CheckBox(this).apply{text=label;setTextColor(Color.WHITE);isChecked=initial;setOnCheckedChangeListener{_,checked->change(checked)}})}

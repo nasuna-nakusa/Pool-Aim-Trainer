@@ -65,7 +65,7 @@ class VisionService:Service(){
         setOnImageAvailableListener({r->
             val image=runCatching{r.acquireLatestImage()}.getOrNull()?:return@setOnImageAvailableListener
             try{
-                val now=SystemClock.elapsedRealtime();if(closing||now-lastFrame<34)return@setOnImageAvailableListener;lastFrame=now
+                val now=SystemClock.elapsedRealtime();if(closing||PoolState.configurationVisible||now-lastFrame<34)return@setOnImageAvailableListener;lastFrame=now
                 val plane=image.planes[0];val source=plane.buffer
                 val iw=image.width;val ih=image.height;var stride=plane.rowStride
                 val frame=if(plane.pixelStride==4){source.slice()}else{

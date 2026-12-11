@@ -4,7 +4,7 @@ import kotlin.math.*
 
 enum class BallKind { WHITE, BLACK, SOLID, STRIPE, UNKNOWN }
 data class ScreenBall(val x:Double,val y:Double,val kind:BallKind,val confidence:Double=0.0,val tentative:Boolean=false,val neutral:Double=0.0,val brightness:Double=0.0,val outerWhite:Double=-1.0,val radius:Double=0.0)
-data class ScreenTable(val left:Int,val top:Int,val right:Int,val bottom:Int,val balls:List<ScreenBall>,val diagnostics:String="",val tentative:List<ScreenBall> = emptyList(),val whiteSource:String="perdida",val whiteMissed:Int=0,val consistent:Boolean=false,val aimAngle:Double?=null,val aimMillis:Double=0.0)
+data class ScreenTable(val left:Int,val top:Int,val right:Int,val bottom:Int,val balls:List<ScreenBall>,val diagnostics:String="",val tentative:List<ScreenBall> = emptyList(),val whiteSource:String="perdida",val whiteMissed:Int=0,val consistent:Boolean=false,val aimAngle:Double?=null,val aimMillis:Double=0.0,val feltCalibration:FeltRange?=null)
 class TableCache { internal var table:ScreenTable?=null;internal var felt=-1;internal var w=0;internal var h=0;internal var frames=0;fun reset(){table=null;felt=-1;w=0;h=0;frames=0} }
 /** Local heuristic for flat, overhead, uniformly colored pool tables. No network. */
 object TableVision {
@@ -91,10 +91,11 @@ object TableVision {
         }
         return opened
     }
-    fun detect(w:Int,h:Int,pixels:IntArray,cache:TableCache?=null,report:(String)->Unit={}):ScreenTable? {
+    fun detect(w:Int,h:Int,pixels:IntArray,cache:TableCache?=null,calibration:FeltRange?=null,autoCalibration:Boolean=false,report:(String)->Unit={}):ScreenTable? {
         report("validar_frame")
         if(w<160 || h<100 || pixels.size!=w*h)return null
         var selected:ScreenTable?=null
+        var fallbackRange:FeltRange?=null
         var felt=-1
         var cacheHit=false
         if(cache!=null){
@@ -106,6 +107,11 @@ object TableVision {
                 for(y in old.top+dy until old.bottom-dy step dy)for(x in old.left+dx until old.right-dx step dx){samples++;if(near(hue(pixels[y*w+x]),cache.felt))matching++}
                 if(samples>0&&matching*100>=samples*60){selected=old;felt=cache.felt;cacheHit=true;cache.frames++}
             }
+        }
+        // Saved range is used on a later session; keep original detector as baseline.
+        if(selected==null&&autoCalibration&&calibration!=null){
+            val saved=FeltCalibration.locate(w,h,pixels,listOf(calibration),report)
+            if(saved!=null){selected=saved.table;fallbackRange=saved.range}
         }
         if(selected==null){
         report("histograma_feltro")
@@ -140,17 +146,28 @@ object TableVision {
                 if(score>bestScore){bestScore=score;felt=k;best=ScreenTable(x0*step,y0*step,min(w-1,(x1+1)*step),min(h-1,(y1+1)*step),emptyList())}
             }
         }
-        val found=best?:run{report("mesa_sem_candidato | examinados=$examined | rejeitados_dimensao=$rejectedDimensions | rejeitados_proporcao=$rejectedRatio | rejeitados_preenchimento=$rejectedFill | maior=$largestInfo | bins="+counts.indices.sortedByDescending{counts[it]}.take(3).joinToString{ "$it:${counts[it]}" });return null}
-        selected=found
-        cache?.let{it.table=found;it.felt=felt;it.w=w;it.h=h;it.frames=1}
+        val found=best
+        if(found!=null){
+            selected=found
+            cache?.let{it.table=found;it.felt=felt;it.w=w;it.h=h;it.frames=1}
+        }else{
+            val reason="examinados=$examined | rejeitados_dimensao=$rejectedDimensions | rejeitados_proporcao=$rejectedRatio | rejeitados_preenchimento=$rejectedFill | maior=$largestInfo | bins="+counts.indices.sortedByDescending{counts[it]}.take(3).joinToString{ "$it:${counts[it]}" }
+            if(autoCalibration){
+                report("detect.histograma_sem_mesa | "+reason)
+                val fallback=FeltCalibration.locate(w,h,pixels,FeltCalibration.defaults,report)
+                if(fallback!=null){selected=fallback.table;fallbackRange=fallback.range}
+            }
+            if(selected==null){report("mesa_sem_candidato | "+reason);return null}
+        }
         }
         val t=selected?:return null
+        fun isFelt(c:Int):Boolean=fallbackRange?.matches(FeltCalibration.hsv(c))?:near(hue(c),felt)
         report("mesa_validada")
         val width=t.right-t.left;val height=t.bottom-t.top
         val r=width*0.012; if(r<3)return null
         val left=t.left+1;val top=t.top+1;val right=t.right-1;val bottom=t.bottom-1
         val foreground=BooleanArray(w*h)
-        for(y in top until bottom)for(x in left until right)foreground[y*w+x]=!near(hue(pixels[y*w+x]),felt)
+        for(y in top until bottom)for(x in left until right)foreground[y*w+x]=!isFelt(pixels[y*w+x])
         val kernelRadius=(r*.28).roundToInt().coerceIn(1,4)
         report("abertura_morfologica")
         val opened=openMask(foreground,w,h,left,top,right,bottom,kernelRadius)
@@ -195,13 +212,17 @@ object TableVision {
                 for(y in c.y-c.radius..c.y+c.radius)for(x in c.x-c.radius..c.x+c.radius)if(hypot((x-c.x).toDouble(),(y-c.y).toDouble())<=rr)sample.add(pixels[y*w+x])
                 if(sample.isEmpty())continue
                 val candidate=observation(sample.toIntArray(),(c.x-t.left).toDouble()/width,(c.y-t.top).toDouble()/height,pixels,w,c.x.toDouble(),c.y.toDouble(),c.radius.toDouble())
-                if(sample.count{near(hue(it),felt)}>.75*sample.size){ambiguous++;tentative.add(candidate.copy(kind=BallKind.UNKNOWN,confidence=0.0,tentative=true));continue}
+                if(sample.count{isFelt(it)}>.75*sample.size){ambiguous++;tentative.add(candidate.copy(kind=BallKind.UNKNOWN,confidence=0.0,tentative=true));continue}
                 out.add(candidate);added++
                 if(out.size>=16)break
             }
         }
         val invalidGroup=out.count{it.kind==BallKind.SOLID}>7||out.count{it.kind==BallKind.STRIPE}>7||out.count{it.kind==BallKind.BLACK}>1
+        val learned=if(autoCalibration){
+            val winner=fallbackRange?:FeltCalibration.defaults.firstOrNull{range->(felt*10+5) in range.hMin..range.hMax&&range.name!="cinza"}
+            winner?.let{FeltCalibration.estimate(w,h,pixels,t,it)}
+        }else null
         report("concluido")
-        return t.copy(balls=out.take(16),tentative=tentative.take(16),diagnostics="cache_mesa=$cacheHit | felt_bin=$felt | opening_radius=$kernelRadius | components=$components | rejected_size=$rejectedSize | rejected_shape=$rejectedShape | rejected_pocket=$rejectedPocket | component_accepted=$componentAccepted | circle_candidates=$circleCount | circle_added=$added | circle_ambiguous=$ambiguous | accepted=${out.size} | raw_classificacao_consistente=${!invalidGroup}")
+        return t.copy(feltCalibration=learned,balls=out.take(16),tentative=tentative.take(16),diagnostics="cache_mesa=$cacheHit | felt_bin=$felt | opening_radius=$kernelRadius | components=$components | rejected_size=$rejectedSize | rejected_shape=$rejectedShape | rejected_pocket=$rejectedPocket | component_accepted=$componentAccepted | circle_candidates=$circleCount | circle_added=$added | circle_ambiguous=$ambiguous | accepted=${out.size} | raw_classificacao_consistente=${!invalidGroup}")
     }
 }

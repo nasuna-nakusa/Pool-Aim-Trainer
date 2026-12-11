@@ -25,6 +25,10 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val trace
     private var display:VirtualDisplay?=null
     @Volatile private var closed=false
     private val tracker=BallTracker()
+    private val calibrationPrefs=context.getSharedPreferences("felt_calibration_v1",Context.MODE_PRIVATE)
+    @Volatile private var savedRange=FeltRange.decode(calibrationPrefs.getString("hsv_range",null))
+    fun calibrationState()=savedRange?.let{"ranges_"+it.name}?:"auto_default"
+    fun traceCalibration(){val saved=savedRange;if(saved==null)trace.add("calibracao.auto_default aplicada | hsv_verde=[35,85,40,255,30,255] hsv_azul=[90,130,40,255,30,255]")else trace.add("calibracao.carregada | range_vencedor=${saved.name} hsv=${saved.values()}")}
     private var copied:(()->Unit)?=null
     private var width=0
     private var height=0
@@ -95,7 +99,22 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val trace
                     onCopied?.invoke()
                     val visionStart=android.os.SystemClock.elapsedRealtime()
                     stage="detector"
-                    val raw=TableVision.detect(sw,sh,pixels,cache=null){step->stage=step}
+                    val raw=if(total>0&&dark*100>=98*total){
+                        stage="frame_sem_conteudo_util"
+                        trace.add("detect.frame_sem_conteudo_util req=$requests | "+details+" | verificacao: captura escura, ranges HSV não recuperam pixels ausentes")
+                        null
+                    }else TableVision.detect(sw,sh,pixels,cache=null,calibration=savedRange,autoCalibration=true){step->
+                        stage=step
+                        if(step.startsWith("detect.")||step.startsWith("mesa_sem_candidato"))trace.add(step)
+                    }
+                    // Persist only after a plausible table was detected, never from a blank frame.
+                    if(savedRange==null&&raw?.feltCalibration!=null){
+                        val range=raw.feltCalibration
+                        if(calibrationPrefs.edit().putString("hsv_range",range.encode()).commit()){
+                            savedRange=range
+                            trace.add("calibracao.auto_persistida | range_vencedor=${range.name} hsv=${range.values()}")
+                        }else trace.add("calibracao.persistencia_falhou")
+                    }
                     if(raw==null)tracker.reset()
                     val tracked=raw?.let{tracker.update(it)}
                     val aimStart=System.nanoTime()
@@ -110,7 +129,7 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val trace
                     val result=tracked?.copy(aimAngle=aim,aimMillis=(System.nanoTime()-aimStart)/1_000_000.0)
                     val visionMs=android.os.SystemClock.elapsedRealtime()-visionStart
                     lastDiagnostic="$details | etapa=$stage | resultado=${if(result==null) "sem_mesa" else "ok"} | modo_pipeline=sincrono | cache_mesa=desativado | tempo_leitura=${readMs}ms | tempo_visao=${visionMs}ms | tempo=${readMs+visionMs}ms"
-                    trace.add("reader.resultado req=$requests etapa=$stage mesa=${result!=null} bolas=${result?.balls?.size?:0} tempo=${visionMs}ms")
+                    trace.add("reader.resultado req=$requests etapa=$stage mesa=${result!=null} bolas=${result?.balls?.size?:0} tempo=${visionMs}ms | "+details)
                     if(!closed)callback(result,sw,sh)
                     }catch(e:Exception){
                         lastDiagnostic="$details | etapa=$stage | excecao=${e.javaClass.simpleName}: ${e.message.orEmpty()} | local=${e.stackTrace.firstOrNull()}"

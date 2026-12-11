@@ -61,7 +61,7 @@ class AimOverlayService: Service() {
     private var completedScans=0
     private var validScans=0
     private var lastSkip=""
-    private fun traceState()="modo=$mode mesa=${table!=null} calibracao=${tableDisplayKey?:"ausente"} bolas=${balls.size} analises=$scanCount continuous=$continuous scanning=$scanning busy=$busy captura=${capture!=null}"
+    private fun traceState()="modo=$mode mesa=${table!=null} calibracao=${tableDisplayKey?:capture?.calibrationState()?:"ausente"} bolas=${balls.size} analises=$scanCount continuous=$continuous scanning=$scanning busy=$busy captura=${capture!=null}"
     private fun displayKey():String {
         val m=android.util.DisplayMetrics()
         @Suppress("DEPRECATION") val d=wm.defaultDisplay
@@ -80,7 +80,7 @@ class AimOverlayService: Service() {
         return "overlay.flags_secure_aplicado=${secureFlagsApplied()} | painel_visivel=${panel.visibility==View.VISIBLE} | desenho_visivel=${board.visibility==View.VISIBLE} | painel_alpha=${panel.alpha} | desenho_alpha=${board.alpha}"
     }
     private fun diagnostic():String=buildString{
-        appendLine("Pool Aim Pro 1.4.5 — Diagnóstico")
+        appendLine("Pool Aim Pro 1.4.6 — Diagnóstico")
         appendLine("Pacote: "+packageName)
         appendLine("Android: "+Build.VERSION.RELEASE+" / API "+Build.VERSION.SDK_INT)
         appendLine("Dispositivo: "+Build.MODEL)
@@ -95,7 +95,7 @@ class AimOverlayService: Service() {
         appendLine("Estado: "+status.text)
         appendLine("Mesa: "+(table!=null))
         appendLine("Última reinicialização: "+resetReason)
-        appendLine("Tela atual: "+displayKey()+" | calibração: "+(tableDisplayKey?:"ausente"))
+        appendLine("Tela atual: "+displayKey()+" | calibração: "+(capture?.calibrationState()?:tableDisplayKey?:"ausente")+" | geometria: "+(tableDisplayKey?:"ausente"))
         appendLine("Bolas armazenadas: "+balls.size)
         appendLine("Branca confirmada: "+(balls.any{it.id==0}&&whiteSource!="retida"&&whiteSource!="perdida"))
         appendLine("branca_fonte=$whiteSource | branca_ausente_frames=$whiteMissed")
@@ -163,7 +163,7 @@ class AimOverlayService: Service() {
     private fun createPanel(){
         panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(9),dp(8),dp(9),dp(8));background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(14).toFloat();setColor(0xF0182521.toInt())}}
         status=TextView(this).apply{setTextColor(Color.WHITE);textSize=11f;text=if(capture!=null)"Abra a mesa e toque Detectar." else "Abra a mesa; marque os 2 cantos."}
-        val title=TextView(this).apply{text="POOL AIM PRO  •  1.4.5";textSize=14f;setTextColor(0xFF86EFAC.toInt());setPadding(dp(4),dp(2),dp(4),dp(6))}
+        val title=TextView(this).apply{text="POOL AIM PRO  •  1.4.6";textSize=14f;setTextColor(0xFF86EFAC.toInt());setPadding(dp(4),dp(2),dp(4),dp(6))}
         val expanded=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         val bubble=TextView(this).apply{text="P";gravity=Gravity.CENTER;textSize=24f;setTextColor(Color.WHITE);background=android.graphics.drawable.GradientDrawable().apply{shape=android.graphics.drawable.GradientDrawable.OVAL;setColor(0xFF235B47.toInt())};visibility=View.GONE;contentDescription="Expandir painel com dois toques"}
         fun minimize(value:Boolean){expanded.visibility=if(value)View.GONE else View.VISIBLE;bubble.visibility=if(value)View.VISIBLE else View.GONE;panel.setPadding(if(value)0 else dp(9),if(value)0 else dp(8),if(value)0 else dp(9),if(value)0 else dp(8));panel.background=if(value)null else android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(14).toFloat();setColor(0xF0182521.toInt())}}
@@ -225,6 +225,11 @@ class AimOverlayService: Service() {
     }
     private fun onDetectClicked(){
         detectTrace.add("botao_detectar: iniciando | "+traceState())
+        capture?.let{session->
+            session.traceCalibration()
+            mode="aim"
+            detectTrace.add("botao_detectar: modo_forced=aim")
+        }
         if(capture!=null&&!continuous){
             detectTrace.add("botao_detectar: ativar loop e postar repeatScan")
             continuous=true
@@ -289,6 +294,7 @@ class AimOverlayService: Service() {
         lastReport=null
         scanCount++
         detectTrace.add("scan.inicio | "+traceState())
+        detectTrace.add("detect.precondicao: modo=$mode calibracao=${session.calibrationState()} early_return=false (modo e calibração não bloqueiam TableVision)")
         detectTrace.add("scan: limpa rotas e previsão (comportamento existente)")
         generation++;aimedRoute=null;aimDetected=false;routes=emptyList();prediction=null;angleSource="não confirmado"
         setEditing(false)

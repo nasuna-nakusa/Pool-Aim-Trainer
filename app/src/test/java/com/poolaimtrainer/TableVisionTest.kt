@@ -27,4 +27,17 @@ class TableVisionTest {
         assertEquals(result.diagnostics,1,result.balls.count{it.kind==BallKind.WHITE})
         assertEquals(result.diagnostics,1,result.balls.count{it.kind==BallKind.SOLID})
     }
+    @Test fun gradientVotingFindsDisksDespiteConnectedLine(){
+        val w=240;val h=140;val p=IntArray(w*h){0xff087b48.toInt()}
+        for(x in 65..165)for(y in 68..72)p[y*w+x]=0xffeeeeee.toInt()
+        for((cx,color) in listOf(65 to 0xffeeeeee.toInt(),165 to 0xffdb3030.toInt())){
+            for(y in 61..79)for(x in cx-9..cx+9)if((x-cx)*(x-cx)+(y-70)*(y-70)<=81)p[y*w+x]=color
+        }
+        val circles=CircleCandidates.find(w,h,p,4,4,w-4,h-4,9.0)
+        assertTrue(circles.any{ kotlin.math.abs(it.x-65)<=3 && kotlin.math.abs(it.y-70)<=3 })
+        assertTrue(circles.any{ kotlin.math.abs(it.x-165)<=3 && kotlin.math.abs(it.y-70)<=3 })
+    }
+    @Test fun gradientVotingRejectsUniformImage(){
+        assertTrue(CircleCandidates.find(200,100,IntArray(200*100){0xff087b48.toInt()},4,4,196,96,8.0).isEmpty())
+    }
 }

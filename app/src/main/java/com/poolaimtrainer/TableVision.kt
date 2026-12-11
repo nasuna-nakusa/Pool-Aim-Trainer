@@ -111,6 +111,25 @@ object TableVision {
             val kind=classify(sample.toIntArray())
             out.add(ScreenBall((cx-t.left)/width,(cy-t.top)/height,kind))
         }
-        return t.copy(balls=out.take(16),diagnostics="felt_bin=$felt | opening_radius=$kernelRadius | components=$components | rejected_size=$rejectedSize | rejected_shape=$rejectedShape | rejected_pocket=$rejectedPocket | accepted=${out.size}")
+        val componentAccepted=out.size
+        var circleCount=0;var added=0;var ambiguous=0
+        if(out.size<16){
+            val circles=CircleCandidates.find(w,h,pixels,left,top,right,bottom,r)
+            circleCount=circles.size
+            for(c in circles){
+                if(pocketPositions.any{hypot((c.x-it.first).toDouble(),(c.y-it.second).toDouble())<r*2.1})continue
+                if(out.any{hypot(it.x*width+t.left-c.x,it.y*height+t.top-c.y)<max(r,c.radius.toDouble())*1.4})continue
+                val sample=ArrayList<Int>()
+                val rr=c.radius*.70
+                for(y in c.y-c.radius..c.y+c.radius)for(x in c.x-c.radius..c.x+c.radius)if(hypot((x-c.x).toDouble(),(y-c.y).toDouble())<=rr)sample.add(pixels[y*w+x])
+                if(sample.isEmpty())continue
+                val kind=classify(sample.toIntArray())
+                // A matching interior can be felt inside a drawn ring rather than a physical object.
+                if(sample.count{near(hue(it),felt)}>.75*sample.size){ambiguous++;continue}
+                out.add(ScreenBall((c.x-t.left).toDouble()/width,(c.y-t.top).toDouble()/height,kind));added++
+                if(out.size>=16)break
+            }
+        }
+        return t.copy(balls=out.take(16),diagnostics="felt_bin=$felt | opening_radius=$kernelRadius | components=$components | rejected_size=$rejectedSize | rejected_shape=$rejectedShape | rejected_pocket=$rejectedPocket | component_accepted=$componentAccepted | circle_candidates=$circleCount | circle_added=$added | circle_ambiguous=$ambiguous | accepted=${out.size}")
     }
 }

@@ -45,8 +45,17 @@ class AimOverlayService: Service() {
     private var lastScanSummary="Nenhuma captura realizada"
     private var scanCount=0
     private var lastReport:String?=null
+    private var tableDisplayKey:String?=null
+    private var resetReason="Inicialização"
+    private fun displayKey():String {
+        val m=android.util.DisplayMetrics()
+        @Suppress("DEPRECATION") val d=wm.defaultDisplay
+        @Suppress("DEPRECATION") d.getRealMetrics(m)
+        @Suppress("DEPRECATION") val rotation=d.rotation
+        return "${m.widthPixels}x${m.heightPixels}/$rotation"
+    }
     private fun diagnostic():String=buildString{
-        appendLine("Pool Aim Pro 1.3.2 — Diagnóstico")
+        appendLine("Pool Aim Pro 1.3.3 — Diagnóstico")
         appendLine("Pacote: "+packageName)
         appendLine("Android: "+Build.VERSION.RELEASE+" / API "+Build.VERSION.SDK_INT)
         appendLine("Dispositivo: "+Build.MODEL)
@@ -56,6 +65,8 @@ class AimOverlayService: Service() {
         appendLine("Última análise: "+lastScanSummary)
         appendLine("Estado: "+status.text)
         appendLine("Mesa: "+(table!=null))
+        appendLine("Última reinicialização: "+resetReason)
+        appendLine("Tela atual: "+displayKey()+" | calibração: "+(tableDisplayKey?:"ausente"))
         appendLine("Bolas armazenadas: "+balls.size)
         appendLine("Branca confirmada: "+balls.any{it.id==0})
         appendLine("Modo: "+mode)
@@ -102,7 +113,7 @@ class AimOverlayService: Service() {
     private fun createPanel(){
         panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(9),dp(8),dp(9),dp(8));background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(14).toFloat();setColor(0xF0182521.toInt())}}
         status=TextView(this).apply{setTextColor(Color.WHITE);textSize=11f;text=if(capture!=null)"Abra a mesa e toque Detectar." else "Abra a mesa; marque os 2 cantos."}
-        val title=TextView(this).apply{text="POOL AIM PRO  •  1.3.2";textSize=14f;setTextColor(0xFF86EFAC.toInt());setPadding(dp(4),dp(2),dp(4),dp(6))}
+        val title=TextView(this).apply{text="POOL AIM PRO  •  1.3.3";textSize=14f;setTextColor(0xFF86EFAC.toInt());setPadding(dp(4),dp(2),dp(4),dp(6))}
         panel.addView(title);panel.addView(status)
         val row=LinearLayout(this)
         val extra=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;visibility=View.GONE}
@@ -120,12 +131,12 @@ class AimOverlayService: Service() {
             else{lastReport=diagnostic();reportText.text=lastReport;extra.visibility=View.GONE;reportView.visibility=View.VISIBLE}
         })
         diagRow.addView(button("Copiar diagnóstico"){
-            val report=lastReport?:diagnostic()
+            val report=diagnostic();lastReport=report;reportView.visibility=View.GONE
             val ok=runCatching{(getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Pool Aim Pro",report))}.isSuccess
             Toast.makeText(this,if(ok)"Diagnóstico copiado" else "Falha ao copiar",Toast.LENGTH_SHORT).show()
         })
         panel.addView(diagRow)
-        panel.addView(reportView,LinearLayout.LayoutParams(dp(280),dp(120)))
+        panel.addView(reportView,LinearLayout.LayoutParams(dp(220),dp(92)))
         fun addRow(vararg buttons:Button){val r=LinearLayout(this);buttons.forEach{r.addView(it)};extra.addView(r)}
         addRow(button("Visão contínua"){
             continuous=!continuous;handler.removeCallbacks(repeatScan)
@@ -154,7 +165,7 @@ class AimOverlayService: Service() {
     }
     private fun values(){status.text="Força "+(power*100).roundToInt()+"% | efeito "+(spin*100).roundToInt()+"%"}
     private fun setMode(next:String,hint:String){if(busy)return;mode=next;setEditing(true);status.text=hint}
-    private fun resetTable(){first=null;table=null;balls=emptyList();kinds=emptyMap();lastVision=null;changed();setMode("calibrate","Marque os 2 cantos opostos do campo.")}
+    private fun resetTable(reason:String="Solicitação manual"){resetReason=reason;tableDisplayKey=null;lastReport=null;first=null;table=null;balls=emptyList();kinds=emptyMap();lastVision=null;changed();setMode("calibrate","Marque os 2 cantos opostos do campo.")}
     private fun setEditing(value:Boolean){
         editing=value
         params.flags=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or (if(value) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
@@ -209,7 +220,7 @@ class AimOverlayService: Service() {
             val loc=IntArray(2);board.getLocationOnScreen(loc)
             fun x(p:Int)=p.toFloat()/w*metrics.widthPixels-loc[0]
             fun y(p:Int)=p.toFloat()/h*metrics.heightPixels-loc[1]
-            table=RectF(x(result.left),y(result.top),x(result.right),y(result.bottom))
+            table=RectF(x(result.left),y(result.top),x(result.right),y(result.bottom));tableDisplayKey=displayKey();first=null;mode="cue"
             val white=result.balls.filter{it.kind==BallKind.WHITE}
             lastScanSummary="Frame ${w}x${h} | mesa=${result.right-result.left}x${result.bottom-result.top} | candidatos=${result.balls.size} | "+BallKind.values().joinToString { k->"$k=${result.balls.count{it.kind==k}}" }+" | "+result.diagnostics
             if(white.size!=1){
@@ -221,6 +232,7 @@ class AimOverlayService: Service() {
                 status.text="Branca não confirmada (${white.size}); use Menu > Branca no treino."
                 return@post
             }
+            mode="aim"
             val ordered=white+result.balls.filter{it.kind!=BallKind.WHITE}
             balls=ordered.mapIndexed{i,b->Ball(i,PoolPhysics.clamp(Vec(b.x*PoolPhysics.WIDTH,b.y*PoolPhysics.HEIGHT)))}
             kinds=ordered.mapIndexed{i,b->i to b.kind}.toMap()
@@ -238,7 +250,7 @@ class AimOverlayService: Service() {
             if(f==null){first=p;status.text="Marque o canto oposto.";board.invalidate();return}
             val rect=RectF(min(f.x,p.x),min(f.y,p.y),max(f.x,p.x),max(f.y,p.y))
             if(rect.width()<dp(100) || rect.height()<dp(50)){first=null;status.text="Área pequena. Marque novamente.";board.invalidate();return}
-            table=rect;first=null;changed();setMode("cue","Marque o centro da bola branca.");return
+            table=rect;tableDisplayKey=displayKey();first=null;changed();setMode("cue","Marque o centro da bola branca.");return
         }
         val t=table?:run{resetTable();return}
         if(!t.contains(p.x,p.y))return
@@ -259,7 +271,7 @@ class AimOverlayService: Service() {
         override fun performClick():Boolean{super.performClick();return true}
         override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){
             super.onSizeChanged(w,h,oldw,oldh)
-            if(oldw>0 && oldh>0 && (w!=oldw || h!=oldh) && ::modeButton.isInitialized){handler.post{if(!stopped)resetTable()}}
+            if(oldw>0 && oldh>0 && (w!=oldw || h!=oldh) && ::modeButton.isInitialized){handler.post{if(!stopped&&!scanning&&tableDisplayKey!=null&&tableDisplayKey!=displayKey())resetTable("Mudança real de resolução/orientação")}}
         }
         override fun onDraw(c:Canvas){
             super.onDraw(c)

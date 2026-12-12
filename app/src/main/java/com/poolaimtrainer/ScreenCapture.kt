@@ -41,6 +41,10 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val trace
     private var measuredFrameCount=0L
     private val diagnosticPrefs=context.getSharedPreferences("capture_diagnostics",Context.MODE_PRIVATE)
     private var requestLabel="outro"
+    private var previousLuma:Double?=null
+    private var previousLumaLabel:String?=null
+    private var previousLumaWidth=0
+    private var previousLumaHeight=0
     @Volatile private var readerEvents=0L
     @Volatile private var acquiredFrames=0L
     @Volatile private var earlyFrames=0L
@@ -121,11 +125,19 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val trace
                     val firstMeasured=measuredFrameCount++==0L
                     val mean=lumaSum.toDouble()/max(1,lumaSamples)
                     val darkPercent=100.0*lumaDark/max(1,lumaSamples)
+                    // Compare only measured frames from the same context and dimensions.
+                    // A zero difference is not proof that the image is unchanged.
+                    val previous=previousLuma.takeIf{previousLumaLabel==requestLabel && previousLumaWidth==frameWidth && previousLumaHeight==frameHeight}
+                    val lumaVariation=previous?.let{String.format(java.util.Locale.ROOT,"%.2f",abs(mean-it))}?:"NA"
+                    previousLuma=mean
+                    previousLumaLabel=requestLabel
+                    previousLumaWidth=frameWidth
+                    previousLumaHeight=frameHeight
                     // SUPOSIÇÃO: o rótulo manual descreve o contexto informado pelo usuário,
                     // não a identidade do aplicativo efetivamente capturado.
                     trace.add(String.format(java.util.Locale.ROOT,
-                        "capture.frame_luma | req=%d | luma_media=%.2f | escuros_pct=%.2f | primeiro_frame=%b | label=%s",
-                        requests,mean,darkPercent,firstMeasured,requestLabel))
+                        "capture.frame_luma | req=%d | luma_media=%.2f | escuros_pct=%.2f | var_luma_vs_anterior=%s | primeiro_frame=%b | label=%s",
+                        requests,mean,darkPercent,lumaVariation,firstMeasured,requestLabel))
 
                     onCopied?.invoke()
                     val visionStart=android.os.SystemClock.elapsedRealtime()
@@ -193,6 +205,7 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val trace
         },worker)
     }
     private fun resize(w:Int,h:Int){
+        previousLuma=null
         trace.add("reader.resize iniciando ${w}x${h} | "+readerStats())
         val old=reader
         val next=makeReader(w,h)
@@ -205,7 +218,9 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val trace
         val posted=worker.post{
             if(closed){trace.add("reader.scan recusado: fechado");lastDiagnostic="Captura encerrada";callback(null,0,0);return@post}
             requests++
-            requestLabel=diagnosticPrefs.getString("label_teste_atual","outro")?:"outro"
+            val nextLabel=diagnosticPrefs.getString("label_teste_atual","outro")?:"outro"
+            if(nextLabel!=requestLabel)previousLuma=null
+            requestLabel=nextLabel
             trace.add("reader.scan req=$requests pendente_anterior=${request!=null} | "+readerStats())
             lastDiagnostic="Aguardando frame";request=callback;copied=onCopied;pendingMask=mask;readyAt=android.os.SystemClock.elapsedRealtime()+320
             worker.postDelayed({if(request===callback){trace.add("reader.timeout req=$requests | "+readerStats());request=null;copied=null;pendingMask=null;lastDiagnostic="Timeout: nenhum frame disponível após solicitação";whiteState=tracker.missingScene();callback(null,0,0)}},2500)

@@ -38,6 +38,7 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val trace
     private var request:((ScreenTable?,Int,Int)->Unit)?=null
     private var readyAt=0L
     private var requests=0L
+    private var measuredFrameCount=0L
     @Volatile private var readerEvents=0L
     @Volatile private var acquiredFrames=0L
     @Volatile private var earlyFrames=0L
@@ -100,6 +101,30 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val trace
                     details+=" | escuros=${dark*100/max(1,total)}% | brilho_medio=${sum/max(1,total)}"
                     val readMs=android.os.SystemClock.elapsedRealtime()-started
                     trace.add("reader.copia_concluida req=$requests frame=${sw}x${sh} tempo=${readMs}ms")
+                    // SUPOSIÇÃO: primeiro_frame é o primeiro frame medido desta sessão.
+                    // Estatística independente do detector; não altera pixels nem decisões.
+                    var lumaSum=0L
+                    var lumaDark=0
+                    var lumaSamples=0
+                    for(i in pixels.indices step 31){
+                        val rgb=pixels[i]
+                        val red=(rgb ushr 16) and 255
+                        val green=(rgb ushr 8) and 255
+                        val blue=rgb and 255
+                        val y=(2126*red+7152*green+722*blue+5000)/10000
+                        lumaSum+=y.toLong()
+                        if(y<16)lumaDark++
+                        lumaSamples++
+                    }
+                    val firstMeasured=measuredFrameCount++==0L
+                    val mean=lumaSum.toDouble()/max(1,lumaSamples)
+                    val darkPercent=100.0*lumaDark/max(1,lumaSamples)
+                    // SUPOSIÇÃO: sem acesso especial, não é possível identificar com
+                    // confiabilidade a Activity de outro aplicativo em foreground.
+                    trace.add(String.format(java.util.Locale.ROOT,
+                        "capture.frame_luma | req=%d | luma_media=%.2f | escuros_pct=%.2f | primeiro_frame=%b | app_foreground=unknown",
+                        requests,mean,darkPercent,firstMeasured))
+
                     onCopied?.invoke()
                     val visionStart=android.os.SystemClock.elapsedRealtime()
                     stage="filtro_overlay"

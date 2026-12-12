@@ -39,6 +39,8 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val trace
     private var readyAt=0L
     private var requests=0L
     private var measuredFrameCount=0L
+    private val diagnosticPrefs=context.getSharedPreferences("capture_diagnostics",Context.MODE_PRIVATE)
+    private var requestLabel="outro"
     @Volatile private var readerEvents=0L
     @Volatile private var acquiredFrames=0L
     @Volatile private var earlyFrames=0L
@@ -119,11 +121,11 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val trace
                     val firstMeasured=measuredFrameCount++==0L
                     val mean=lumaSum.toDouble()/max(1,lumaSamples)
                     val darkPercent=100.0*lumaDark/max(1,lumaSamples)
-                    // SUPOSIÇÃO: sem acesso especial, não é possível identificar com
-                    // confiabilidade a Activity de outro aplicativo em foreground.
+                    // SUPOSIÇÃO: o rótulo manual descreve o contexto informado pelo usuário,
+                    // não a identidade do aplicativo efetivamente capturado.
                     trace.add(String.format(java.util.Locale.ROOT,
-                        "capture.frame_luma | req=%d | luma_media=%.2f | escuros_pct=%.2f | primeiro_frame=%b | app_foreground=unknown",
-                        requests,mean,darkPercent,firstMeasured))
+                        "capture.frame_luma | req=%d | luma_media=%.2f | escuros_pct=%.2f | primeiro_frame=%b | label=%s",
+                        requests,mean,darkPercent,firstMeasured,requestLabel))
 
                     onCopied?.invoke()
                     val visionStart=android.os.SystemClock.elapsedRealtime()
@@ -203,6 +205,7 @@ class ScreenCapture(context:Context,resultCode:Int,data:Intent,private val trace
         val posted=worker.post{
             if(closed){trace.add("reader.scan recusado: fechado");lastDiagnostic="Captura encerrada";callback(null,0,0);return@post}
             requests++
+            requestLabel=diagnosticPrefs.getString("label_teste_atual","outro")?:"outro"
             trace.add("reader.scan req=$requests pendente_anterior=${request!=null} | "+readerStats())
             lastDiagnostic="Aguardando frame";request=callback;copied=onCopied;pendingMask=mask;readyAt=android.os.SystemClock.elapsedRealtime()+320
             worker.postDelayed({if(request===callback){trace.add("reader.timeout req=$requests | "+readerStats());request=null;copied=null;pendingMask=null;lastDiagnostic="Timeout: nenhum frame disponível após solicitação";whiteState=tracker.missingScene();callback(null,0,0)}},2500)

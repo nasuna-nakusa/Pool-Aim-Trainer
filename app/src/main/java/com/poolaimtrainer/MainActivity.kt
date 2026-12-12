@@ -54,6 +54,10 @@ private fun PoolApp(){
     var message by remember { mutableStateOf("Toque na mesa para mirar. Arraste uma bola para treinar outra posição.") }
     val scope=rememberCoroutineScope()
     val context=LocalContext.current
+    val diagnosticPrefs=remember(context){context.getSharedPreferences("capture_diagnostics",android.content.Context.MODE_PRIVATE)}
+    var savedLabel by remember { mutableStateOf(diagnosticPrefs.getString("label_teste_atual","outro")?:"outro") }
+    var testLabel by remember { mutableStateOf(savedLabel) }
+    var showDiagnostics by remember { mutableStateOf(false) }
     val projectionLauncher=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){result->
         if(result.resultCode==Activity.RESULT_OK && result.data!=null){
             context.startForegroundService(Intent(context,AimOverlayService::class.java).setAction("VISION").putExtra("code",result.resultCode).putExtra("projection",result.data))
@@ -84,6 +88,24 @@ private fun PoolApp(){
             Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
                 Text("POOL AIM PRO",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.primary)
                 Text("Treinador offline • Física 2D",style=MaterialTheme.typography.bodyMedium)
+                OutlinedButton(onClick={showDiagnostics=!showDiagnostics},modifier=Modifier.fillMaxWidth()){Text(if(showDiagnostics)"Fechar contexto de diagnóstico" else "Contexto de diagnóstico")}
+                if(showDiagnostics){
+                    Text("Rótulo manual salvo: $savedLabel",style=MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(value=testLabel,onValueChange={testLabel=it.take(40)},label={Text("label_teste_atual")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                        listOf("galeria","video").forEach{label->OutlinedButton(onClick={testLabel=label},modifier=Modifier.weight(1f)){Text(label)}}
+                    }
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                        listOf("animacao","outro").forEach{label->OutlinedButton(onClick={testLabel=label},modifier=Modifier.weight(1f)){Text(label)}}
+                    }
+                    Button(onClick={
+                        val normalized=testLabel.trim().replace(Regex("[^a-zA-Z0-9_-]"),"_").take(40).ifBlank{"outro"}
+                        diagnosticPrefs.edit().putString("label_teste_atual",normalized).apply()
+                        savedLabel=normalized
+                        testLabel=normalized
+                    },modifier=Modifier.fillMaxWidth()){Text("Salvar label")}
+                    Text("Rótulo informado pelo usuário; não identifica o aplicativo capturado.",style=MaterialTheme.typography.bodySmall)
+                }
                 Button(onClick={
                     val launchIntent=context.packageManager.getLaunchIntentForPackage("com.miniclip.eightballpool")
                     if(launchIntent==null){
